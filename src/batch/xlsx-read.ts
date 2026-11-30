@@ -115,8 +115,16 @@ export async function readXlsx(bytes: Uint8Array): Promise<{ sheets: XlsxSheet[]
 /** Число в ячейке: «0.052», «-1», «0,052» (запятая — тоже). */
 const NUM = /^-?\d+(?:[.,]\d+)?(?:e[-+]?\d+)?$/i;
 
+/** Формулы и серая заливка ячеек (ключ — адрес «H3»). */
+export interface SheetExtras {
+  /** Формула без «=»; значение ячейки пишется как вычисленное. */
+  formulas?: Map<string, string>;
+  /** Ячейки с серой заливкой (стиль 1 — только в новой книге). */
+  grey?: Set<string>;
+}
+
 /** XML листа из текстовых ячеек; числа пишутся числами, остальное — строками. */
-export function sheetXml(rows: string[][], widths?: number[]): string {
+export function sheetXml(rows: string[][], widths?: number[], extras: SheetExtras = {}, styled = false): string {
   const out: string[] = [
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
@@ -129,9 +137,15 @@ export function sheetXml(rows: string[][], widths?: number[]): string {
       .map((v, ci) => {
         const ref = `${colName(ci)}${ri + 1}`;
         const s = (v ?? '').trim();
-        if (!s) return '';
-        if (ri > 0 && NUM.test(s)) return `<c r="${ref}"><v>${Number(s.replace(',', '.'))}</v></c>`;
-        return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+        const st = styled && extras.grey?.has(ref) ? ' s="1"' : '';
+        const f = extras.formulas?.get(ref);
+        if (f) {
+          if (NUM.test(s)) return `<c r="${ref}"${st}><f>${xmlEsc(f)}</f><v>${Number(s.replace(',', '.'))}</v></c>`;
+          return `<c r="${ref}"${st} t="str"><f>${xmlEsc(f)}</f><v>${xmlEsc(s)}</v></c>`;
+        }
+        if (!s) return st ? `<c r="${ref}"${st}/>` : '';
+        if (ri > 0 && NUM.test(s)) return `<c r="${ref}"${st}><v>${Number(s.replace(',', '.'))}</v></c>`;
+        return `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
       })
       .join('');
     out.push(`<row r="${ri + 1}">${cells}</row>`);
@@ -140,15 +154,26 @@ export function sheetXml(rows: string[][], widths?: number[]): string {
   return out.join('');
 }
 
+const STYLES =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+  '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>' +
+  '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+  '<fill><patternFill patternType="solid"><fgColor rgb="FFEDEDED"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+  '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+  '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+  '<xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/></cellXfs>' +
+  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+
 /**
  * Записать таблицу: если есть исходная книга — заменяется только её лист (остальные листы, напр. «Info»,
  * сохраняются), иначе — новая книга с одним листом.
  */
-export async function writeXlsx(rows: string[][], opts: { sheetName: string; base?: { zip: JSZip; path: string } }): Promise<Uint8Array> {
+export async function writeXlsx(rows: string[][], opts: { sheetName: string; base?: { zip: JSZip; path: string } } & SheetExtras): Promise<Uint8Array> {
   const widths = (rows[0] ?? []).map((_, i) => Math.min(48, Math.max(8, ...rows.slice(0, 200).map((r) => (r[i] ?? '').length + 2))));
   if (opts.base) {
     const zip = opts.base.zip;
-    zip.file(opts.base.path, sheetXml(rows, widths));
+    zip.file(opts.base.path, sheetXml(rows, widths, opts));
     // вычисленные значения формул и кэш вычислений могут устареть — Excel пересчитает
     zip.remove('xl/calcChain.xml');
     return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
@@ -159,7 +184,8 @@ export async function writeXlsx(rows: string[][], opts: { sheetName: string; bas
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
       '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
       '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
   );
   zip.file(
     '_rels/.rels',
@@ -174,8 +200,10 @@ export async function writeXlsx(rows: string[][], opts: { sheetName: string; bas
   zip.file(
     'xl/_rels/workbook.xml.rels',
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
   );
-  zip.file('xl/worksheets/sheet1.xml', sheetXml(rows, widths));
+  zip.file('xl/worksheets/sheet1.xml', sheetXml(rows, widths, opts, true));
+  zip.file('xl/styles.xml', STYLES);
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }

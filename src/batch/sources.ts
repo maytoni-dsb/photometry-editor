@@ -2,8 +2,8 @@
  * Источники света файла (комплекты ламп) — для сохранения «по источнику».
  *
  * Первый источник задаёт силы света; файл для источника k — силы света × Φk / Φ1, в файле только этот источник.
- * Имена: лампа — «<артикул светильника> @ <артикул лампы>» (тип лампы «LED / <артикул лампы>»);
- * абсолютная фотометрия с несколькими источниками — «<артикул светильника> @ <CCT>K».
+ * Имена (v0.33): лампа — отдельный артикул, «<артикул светильника> + <артикул лампы>» (тип лампы
+ * «LED / <артикул лампы>»); абсолютная фотометрия с несколькими источниками — режим, «<артикул> @ <CCT>K».
  */
 import { clonePhotometry, type LampSet, type Photometry } from '../core/index';
 import { cctLabel } from './import-table';
@@ -14,7 +14,15 @@ export function lampArticle(l: LampSet | undefined): string {
   return m ? m[1] : '';
 }
 
-/** Суффикс имени файла для источника k (без « @ »). */
+/** Лампа (« + ») или режим (« @ ») — разделитель перед суффиксом источника k. */
+export function sourceSep(p: Photometry, k: number): ' + ' | ' @ ' {
+  return !p.absolute && lampArticle(p.lamps[k]) ? ' + ' : ' @ ';
+}
+
+/** Имя файла для источника k: «<артикул> + <лампа>» или «<артикул> @ <CCT>K». */
+export const sourceName = (p: Photometry, base: string, k: number) => `${base}${sourceSep(p, k)}${sourceSuffix(p, k)}`;
+
+/** Суффикс имени файла для источника k (без разделителя). */
 export function sourceSuffix(p: Photometry, k: number): string {
   const l = p.lamps[k];
   if (!l) return String(k + 1);
@@ -52,7 +60,7 @@ export interface SavePlanItem {
 export function savePlan(p: Photometry, base: string, opts: { ies: boolean; ldt: boolean; iesMode: IesMode; ldtMode: LdtMode; source: number }): SavePlanItem[] {
   const n = Math.max(1, p.lamps.length);
   const many = n > 1;
-  const named = (k: number) => (many ? `${base} @ ${sourceSuffix(p, k)}` : base);
+  const named = (k: number) => (many ? sourceName(p, base, k) : base);
   const out: SavePlanItem[] = [];
   const each = (fmt: 'ies' | 'ldt') => {
     for (let k = 0; k < n; k++) out.push({ base: named(k), fmt, photometry: sourceVariant(p, k) });
@@ -69,7 +77,7 @@ export function savePlan(p: Photometry, base: string, opts: { ies: boolean; ldt:
   return out;
 }
 
-/** Источники, имена файлов которых совпадут (одинаковый суффикс «@ …»). */
+/** Источники, имена файлов которых совпадут (одинаковый суффикс). */
 export function duplicateSources(p: Photometry): Set<number> {
   const out = new Set<number>();
   if (p.lamps.length < 2) return out;

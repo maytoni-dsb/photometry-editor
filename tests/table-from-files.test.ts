@@ -87,7 +87,7 @@ describe('таблица по файлам', () => {
   });
 
   it('CSV: «;», кавычки, BOM — туда и обратно', () => {
-    const t = tableFromCells([[...IMPORT_COLUMNS], IMPORT_COLUMNS.map((c, i) => (c === 'LuminaireName' ? 'A; "b"' : c === 'CCT' ? '3000, 4000' : String(i)))]);
+    const t = tableFromCells([[...IMPORT_COLUMNS], IMPORT_COLUMNS.map((c, i) => (c === 'LuminaireName' ? 'A; "b"' : c === 'CCT' ? '3000, 4000' : c === 'ID' ? '1' : c === 'Company' ? 'MAYTONI GmbH' : String(i)))]);
     const back = tableFromCells(cellsFromCsv(tableToCsv(t)));
     expect(tableToCells(back)).toEqual(tableToCells(t));
     expect(cellsFromCsv('a,b\n1,2\n')).toEqual([['a', 'b'], ['1', '2']]);

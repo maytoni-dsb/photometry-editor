@@ -6,7 +6,7 @@ import JSZip from 'jszip';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { houseIES, houseLDT } from '../../batch/house';
-import { duplicateSources, savePlan, sourceSuffix, type IesMode, type LdtMode } from '../../batch/sources';
+import { duplicateSources, savePlan, sourceSep, sourceSuffix, type IesMode, type LdtMode } from '../../batch/sources';
 import { type OpenFile } from '../doc';
 import { saveBase } from '../actions';
 import { IesDimsToggle } from './IesDimsToggle';
@@ -96,7 +96,7 @@ export function SaveDialog({ file, onClose, onSaved }: { file: OpenFile; onClose
   );
   const srcLabel = (k: number) => {
     const l = p.lamps[k];
-    return [`${k + 1}.`, l.type, l.flux != null ? `${Math.round(l.flux)} ${t('unit.lm')}` : '', l.cct ? `${l.cct.replace(/k$/i, '')} K` : ''].filter(Boolean).join(' · ') + ` → «${sourceSuffix(p, k)}»`;
+    return [`${k + 1}.`, l.type, l.flux != null ? `${Math.round(l.flux)} ${t('unit.lm')}` : '', l.cct ? `${l.cct.replace(/k$/i, '')} K` : ''].filter(Boolean).join(' · ') + ` → «${sourceSep(p, k).trim()} ${sourceSuffix(p, k)}»`;
   };
 
   return (

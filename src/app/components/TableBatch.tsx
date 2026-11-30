@@ -3,10 +3,14 @@
  * подключённой папки (пара IES + LDT одного артикула — одна строка, берётся LDT); правка в окне, сохранение
  * в .xlsx / .csv, загрузка своей таблицы по шаблону ImportData (строки — по артикулу, непустые ячейки заменяют
  * значения из файлов); запуск — файлы IES / LDT в папки IES\\ и LDT\\ выбранной папки (или ZIP).
- * Логика строк — src/batch/import-table.ts.
+ *
+ * v0.33 — комплектация: артикул показан тремя колонками (Артикул · Комплектация · Режим), строки одного артикула
+ * — группа, общие поля наследуются от первой строки (серые; двойной щелчок — отвязать); светильники под лампу
+ * и строки ламп из каталога ламп. Логика строк — src/batch/import-table.ts и src/batch/table-groups.ts.
  */
 import JSZip from 'jszip';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as RMouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { parseFile } from '../../core/index';
 import { houseIES, houseLDT } from '../../batch/house';
@@ -18,13 +22,13 @@ import {
   groupIndex,
   groupPhotometry,
   groupSources,
+  lorOfGroups,
   mergeTable,
   pickSheet,
   planTable,
-  sourceKey,
+  tableForSave,
   tableFromCells,
   tableFromSources,
-  tableToCells,
   tableToCsv,
   type ImportTable,
   type RowMessage,
@@ -32,6 +36,30 @@ import {
   type SourceFile,
   type SourceGroup,
 } from '../../batch/import-table';
+import {
+  CATALOG_COLUMNS,
+  COMMON_COLUMNS,
+  LIGHT_COLUMNS,
+  catalogFromCells,
+  catalogFromXlsx,
+  filterRows,
+  findLamp,
+  groupEnd,
+  groupHeads,
+  groupKey,
+  insertRows,
+  joinArticle,
+  lampCells,
+  measureIndex,
+  parseMeasure,
+  partsFromText,
+  partsText,
+  renumber,
+  splitArticle,
+  substituteLamps,
+  syncGroups,
+  type CatalogLamp,
+} from '../../batch/table-groups';
 import { readXlsx, writeXlsx } from '../../batch/xlsx-read';
 import { canWriteFolders, ensureWrite, pickOutputDir, writeInto } from '../project-folder';
 import { safeFileName, saveFile } from '../save-file';
@@ -39,6 +67,7 @@ import { load, save } from '../storage';
 import type { OpenFile } from '../doc';
 import type { BatchInputFile } from './BatchPanel';
 import { IesDimsToggle } from './IesDimsToggle';
+import { PopMenu, type PopItem } from './PopMenu';
 
 type Filter = 'all' | 'warning' | 'error';
 type SrcMode = 'open' | 'folder';
@@ -55,12 +84,68 @@ interface Result {
   where: string;
 }
 
+/** Колонка на экране: файл, три части артикула или колонка таблицы (ci — её индекс). */
+type ColKind = 'file' | 'base' | 'parts' | 'mode' | 'data';
+interface Col {
+  id: string;
+  kind: ColKind;
+  ci: number;
+  /** Имя колонки таблицы в нижнем регистре ('' — не колонка таблицы). */
+  name: string;
+  label: string;
+  title?: string;
+}
+interface CellInfo {
+  edit: boolean;
+  cls: string;
+  /** Серая наследуемая ячейка — двойной щелчок предлагает отвязать. */
+  inherit?: boolean;
+  unlinked?: boolean;
+}
+
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const lc = (s: string) => s.toLowerCase();
+const COMMON = new Set(COMMON_COLUMNS.map(lc));
+const LIGHT = new Set(LIGHT_COLUMNS.map(lc));
+const FROM_CATALOG = new Set(CATALOG_COLUMNS.map(lc));
+/** Не показываются: ID — номер строки слева, Company — всегда MAYTONI GmbH, артикул — тремя колонками. */
+const HIDDEN = new Set(['id', 'company', 'luminairenumber']);
+/** Порядок колонок на экране (остальные — следом, в порядке таблицы). */
+const SHOW_ORDER = [
+  'LuminaireName',
+  'TypeIndicator',
+  'SymmetryIndicator',
+  'LuminaireLength',
+  'LuminaireWidth',
+  'LuminaireHeight',
+  'LEOlength',
+  'LEOwidth',
+  'LampSocket',
+  'LampBeamAngle',
+  'LOR',
+  'NumberOfLampSets',
+  'NumberOfLamps',
+  'LampType',
+  'LuminousFlux',
+  'CCT',
+  'CRI',
+  'Power',
+].map(lc);
+const ST_W = 74;
+const DEF_W: Record<string, number> = { file: 190, base: 170, parts: 210, mode: 90 };
 
 /** Значок состояния строки. */
 function StatusIcon({ s }: { s: RowPlan['status'] }) {
   const d =
-    s === 'ok' ? 'M5 12.5l4.5 4.5L19 7.5' : s === 'warning' ? 'M12 4 2.8 20h18.4L12 4zM12 10v4.5M12 17.5v.01' : s === 'error' ? 'M6 6l12 12M18 6 6 18' : '';
+    s === 'ok'
+      ? 'M5 12.5l4.5 4.5L19 7.5'
+      : s === 'warning'
+        ? 'M12 4 2.8 20h18.4L12 4zM12 10v4.5M12 17.5v.01'
+        : s === 'error'
+          ? 'M6 6l12 12M18 6 6 18'
+          : s === 'base'
+            ? 'M7 12h10'
+            : '';
   return (
     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d={d} />
@@ -77,6 +162,12 @@ const ICONS = {
   save: 'M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 3v5h8V3M7 21v-7h10v7',
   paste: 'M9 4h6v3H9zM9 5.5H6a1 1 0 0 0-1 1V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6.5a1 1 0 0 0-1-1h-3M8.5 12h7M8.5 16h5',
   refresh: 'M20 11a8 8 0 0 0-14.9-3.5M4 4v4h4M4 13a8 8 0 0 0 14.9 3.5M20 20v-4h-4',
+  bulb: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z',
+  table: 'M4 5h16v14H4zM4 10h16M4 15h16M10 5v14',
+  plug: 'M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5',
+  caret: 'M7 10l5 5 5-5',
+  more: 'M6 12h.01M12 12h.01M18 12h.01',
+  unlink: 'M9 15l-1.5 1.5a3 3 0 0 1-4.2-4.2L6 9.5M15 9l1.5-1.5a3 3 0 0 1 4.2 4.2L18 14.5M4 4l16 16',
 };
 const Ico = ({ d, size = 16 }: { d: string; size?: number }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -111,18 +202,25 @@ export function TableBatch({ openFiles, folder }: Props) {
   const [builtFrom, setBuiltFrom] = useState('');
   const [outDir, setOutDir] = useState<FileSystemDirectoryHandle | null>(null);
   const [fmt, setFmt] = useState(() => load('tbl-formats', { ies: true, ldt: true }));
-  /** Выделенный прямоугольник: строки таблицы r0 / r1 (по видимому порядку между ними), колонки — позиции в order. */
+  /** Выделенный прямоугольник: строки таблицы r0 / r1 (по видимому порядку между ними), колонки — позиции в cols. */
   const [range, setRange] = useState<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
   const dragRef = useRef(false);
   const [filter, setFilter] = useState<Filter>('all');
-  const [edit, setEdit] = useState<{ r: number; c: number; text: string } | null>(null);
+  const [edit, setEdit] = useState<{ r: number; col: string; text: string } | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [widths, setWidths] = useState<Record<string, number>>(() => load('tbl-widths', {}));
+  const [menu, setMenu] = useState<{ x: number; y: number; items: PopItem[] } | null>(null);
+  const [saveKind, setSaveKind] = useState<'xlsx' | 'csv'>('xlsx');
+  /** Каталог ламп — только на время работы окна (в браузере не запоминается). */
+  const [catalog, setCatalog] = useState<{ name: string; lamps: CatalogLamp[] } | null>(null);
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const cancelRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const loadInput = useRef<HTMLInputElement>(null);
+  const catInput = useRef<HTMLInputElement>(null);
   const fsa = canWriteFolders();
 
   useEffect(() => save('tbl-formats', fmt), [fmt]);
@@ -131,14 +229,18 @@ export function TableBatch({ openFiles, folder }: Props) {
     if (!folder && mode === 'folder') setMode('open');
   }, [folder, mode]);
 
-  // Ctrl + колесо — прокрутка таблицы по горизонтали (вместо масштаба страницы)
+  // Ctrl + колесо — прокрутка по горизонтали (вместо масштаба страницы); колесо над полосой прокрутки — тоже
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return;
+      const r = el.getBoundingClientRect();
+      const bar = el.offsetHeight - el.clientHeight;
+      const onBar = bar > 0 && e.clientY >= r.bottom - bar - 2;
+      if (!e.ctrlKey && !onBar) return;
       e.preventDefault();
-      el.scrollLeft += e.deltaY || e.deltaX;
+      const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? el.clientWidth : 1;
+      el.scrollLeft += (e.deltaY || e.deltaX) * k;
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -176,13 +278,30 @@ export function TableBatch({ openFiles, folder }: Props) {
 
   const groups: Map<string, SourceGroup> | null = mode === 'open' ? openGroups : folderGroups?.sig === folderSig ? folderGroups.groups : null;
   const groupsSig = groups ? `${mode}|${[...groups.keys()].join('|')}` : '';
+  const measures = useMemo(() => measureIndex(groups ? groups.keys() : []), [groups]);
+  const lorOf = useMemo(() => (groups ? lorOfGroups(groups) : () => null), [groups]);
+
+  /** После любой правки: общие поля из первой строки группы, номера строк, строки ламп — из каталога. */
+  const finish = useCallback(
+    (t0: ImportTable, cat = catalog?.lamps ?? null): ImportTable => {
+      let x = renumber(syncGroups(t0));
+      if (cat?.length) {
+        const heads = groupHeads(x);
+        x.rows.forEach((_, r) => {
+          if (heads[r] !== r && findLamp(cat, splitArticle(x.rows[r][colIdx(x, 'LuminaireNumber')] ?? '').parts[0] ?? '')) x = lampCells(x, r, cat, measures, lorOf);
+        });
+      }
+      return x;
+    },
+    [catalog, measures, lorOf],
+  );
 
   /** Построить таблицу заново по файлам (правки таблицы пропадают). */
   const rebuild = () => {
     if (!groups) return;
     if (table) setPast((p) => [...p.slice(-99), table]);
     setFuture([]);
-    setTable(tableFromSources(groups));
+    setTable(tableFromSources(groups, catalog?.lamps));
     setBuiltFrom(groupsSig);
     setDirty(false);
     setRange(null);
@@ -222,11 +341,35 @@ export function TableBatch({ openFiles, folder }: Props) {
     }
   };
 
+  // ——— каталог ламп
+  const loadCatalog = async (f: File) => {
+    setErr(null);
+    try {
+      const lamps = /\.csv$/i.test(f.name) ? catalogFromCells(cellsFromCsv(await f.text())) : await catalogFromXlsx(new Uint8Array(await f.arrayBuffer()));
+      if (!lamps.length) throw new Error(t('tbl.cat.noColumns'));
+      setCatalog({ name: f.name, lamps });
+      setNote(t('tbl.cat.loaded', { name: f.name, n: lamps.length }));
+      if (table) {
+        const next = finish(table, lamps);
+        if (next !== table) commit(next, lamps);
+      }
+    } catch (e) {
+      setErr(t('tbl.readError', { name: f.name, msg: (e as Error).message }));
+    }
+  };
+  const substitute = () => {
+    if (!table || !catalog) return;
+    const r = substituteLamps(table, catalog.lamps, measures, lorOf);
+    commit(r.table);
+    setNote(t('tbl.cat.added', { n: r.added }));
+  };
+
   // ——— правка с отменой
-  const commit = (next: ImportTable) => {
+  const commit = (next: ImportTable, cat?: CatalogLamp[]) => {
+    const fin = finish(next, cat ?? catalog?.lamps ?? null);
     if (table) setPast((p) => [...p.slice(-99), table]);
     setFuture([]);
-    setTable(next);
+    setTable(fin);
     setDirty(true);
     setResult(null);
   };
@@ -244,27 +387,7 @@ export function TableBatch({ openFiles, folder }: Props) {
     setFuture((f) => f.slice(1));
     setDirty(true);
   };
-  const setCell = (r: number, c: number, text: string) => {
-    if (!table || (table.rows[r]?.[c] ?? '') === text) return;
-    commit({ ...table, rows: table.rows.map((row, i) => (i === r ? row.map((x, j) => (j === c ? text : x)) : row)) });
-  };
-  const addRow = () => {
-    if (!table) return;
-    const at = focus != null ? focus + 1 : table.rows.length;
-    const rows = [...table.rows];
-    rows.splice(at, 0, table.columns.map(() => ''));
-    const files = [...(table.files ?? table.rows.map(() => ''))];
-    files.splice(at, 0, '');
-    commit({ ...table, rows, files });
-    setRange({ r0: at, c0: 0, r1: at, c1: Math.max(0, order.length - 1) });
-  };
-  const delRows = () => {
-    if (!table) return;
-    const kill = sel.size ? sel : focus != null ? new Set([focus]) : new Set<number>();
-    if (!kill.size) return;
-    commit({ ...table, rows: table.rows.filter((_, i) => !kill.has(i)), files: table.files?.filter((_, i) => !kill.has(i)) });
-    setRange(null);
-  };
+
   /** Сохранить таблицу (.xlsx или .csv) — без служебной колонки файла, как шаблон ImportData. */
   const saveTable = async (kind: 'xlsx' | 'csv') => {
     if (!table) return;
@@ -272,7 +395,10 @@ export function TableBatch({ openFiles, folder }: Props) {
       const name = `${safeFileName(tableName || 'ImportData')}.${kind}`;
       const r =
         kind === 'xlsx'
-          ? await saveFile(name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx', () => writeXlsx(tableToCells(table), { sheetName: 'ImportData' }))
+          ? await saveFile(name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx', () => {
+              const s = tableForSave(table);
+              return writeXlsx(s.cells, { sheetName: 'ImportData', formulas: s.formulas, grey: s.grey });
+            })
           : await saveFile(name, 'text/csv', 'csv', () => tableToCsv(table));
       if (r) {
         setDirty(false);
@@ -306,8 +432,9 @@ export function TableBatch({ openFiles, folder }: Props) {
   // ——— проверка строк
   const srcIndex = useMemo(() => (groups ? groupIndex(groups) : new Map()), [groups]);
   const plans = useMemo(() => (table ? planTable(table, srcIndex) : []), [table, srcIndex]);
+  const heads = useMemo(() => (table ? groupHeads(table) : []), [table]);
   const counts = useMemo(() => {
-    const c = { all: 0, ok: 0, warning: 0, error: 0, outputs: 0 };
+    const c = { all: 0, ok: 0, warning: 0, error: 0, base: 0, outputs: 0 };
     for (const p of plans) {
       if (p.status === 'empty') continue;
       c.all++;
@@ -317,13 +444,166 @@ export function TableBatch({ openFiles, folder }: Props) {
     return c;
   }, [plans]);
   const nFmt = (fmt.ies ? 1 : 0) + (fmt.ldt ? 1 : 0);
-  const visible = plans.filter((p) => filter === 'all' || p.status === filter || (filter === 'warning' && p.status === 'warning'));
+  const visible = plans.filter((p) => filter === 'all' || p.status === filter);
 
   const msgText = (m: RowMessage) => t(`tbl.msg.${m.code}`, { ...m.params, col: m.col ?? m.params?.col ?? '' });
 
-  // ——— колонки: состояние и артикул закреплены слева, остальные — по порядку таблицы
+  // ——— колонки на экране: файл, артикул тремя частями, колонки таблицы
   const artCol = table ? colIdx(table, 'LuminaireNumber') : -1;
-  const order = table ? [...(artCol >= 0 ? [artCol] : []), ...table.columns.map((_, i) => i).filter((i) => i !== artCol)] : [];
+  const cols: Col[] = useMemo(() => {
+    if (!table) return [];
+    const virt: Col[] = [
+      { id: 'file', kind: 'file', ci: -1, name: '', label: t('tbl.file') },
+      { id: 'base', kind: 'base', ci: artCol, name: '', label: t('tbl.colBase'), title: 'LuminaireNumber' },
+      { id: 'parts', kind: 'parts', ci: artCol, name: '', label: t('tbl.colParts'), title: t('tbl.colPartsHint') },
+      { id: 'mode', kind: 'mode', ci: artCol, name: '', label: t('tbl.colMode'), title: t('tbl.colModeHint') },
+    ];
+    const idx = table.columns.map((c, i) => ({ c, i })).filter(({ c }) => !HIDDEN.has(lc(c)));
+    const rank = (c: string) => {
+      const k = SHOW_ORDER.indexOf(lc(c));
+      return k < 0 ? 1000 : k;
+    };
+    idx.sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i);
+    const data: Col[] = idx.map(({ c, i }) => {
+      const label = t(`tbl.col.${c}`, { defaultValue: '' });
+      return { id: `c:${lc(c)}`, kind: 'data', ci: i, name: lc(c), label: label || c, title: label ? c : undefined };
+    });
+    return [...virt, ...data];
+  }, [table?.columns.join('|'), artCol, t]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const art = (r: number) => splitArticle(table?.rows[r]?.[artCol] ?? '');
+  const val = (r: number, col: Col): string => {
+    if (!table) return '';
+    if (col.kind === 'file') return plans[r]?.source ?? '';
+    if (col.kind === 'base') return art(r).base;
+    if (col.kind === 'parts') return partsText(art(r).parts);
+    if (col.kind === 'mode') return art(r).mode;
+    return table.rows[r]?.[col.ci] ?? '';
+  };
+
+  /** Можно ли править ячейку и как её показать. */
+  const info = (r: number, col: Col): CellInfo => {
+    const pl = plans[r];
+    const kind = pl?.kind ?? 'led';
+    const head = heads[r] === r;
+    if (col.kind === 'file') return { edit: kind === 'led' && !!groups, cls: 'tfile' };
+    if (col.kind === 'base') return head ? { edit: true, cls: '' } : { edit: false, cls: 'tdim' };
+    if (col.kind === 'parts' || col.kind === 'mode') return { edit: true, cls: '' };
+    const n = col.name;
+    if (COMMON.has(n) && !head) {
+      return table?.unlinked?.[r]?.includes(n) ? { edit: true, cls: 'tunl', unlinked: true } : { edit: false, cls: 'tinh', inherit: true };
+    }
+    if (kind === 'lampHead' && LIGHT.has(n)) return { edit: false, cls: 'tna' };
+    if (kind === 'led' && (n === 'lampbeamangle' || n === 'lor')) return { edit: false, cls: 'tna' };
+    if (kind === 'lamp' && catalog && findLamp(catalog.lamps, art(r).parts[0] ?? '')) {
+      if (FROM_CATALOG.has(n)) return { edit: false, cls: 'tcat' };
+      if (n === 'luminousflux') return { edit: false, cls: 'tcalc' };
+    }
+    return { edit: true, cls: '' };
+  };
+
+  /** Записать значения в ячейки (запертые пропускаются); артикул первой строки группы — во всю группу. */
+  const writeCells = (t0: ImportTable, list: Array<{ r: number; col: Col; v: string }>): ImportTable => {
+    const rows = t0.rows.map((r) => [...r]);
+    const files = [...(t0.files ?? t0.rows.map(() => ''))];
+    for (const { r, col, v } of list) {
+      if (!rows[r] || !info(r, col).edit) continue;
+      if (col.kind === 'file') files[r] = v;
+      else if (col.kind === 'data') rows[r][col.ci] = v;
+      else {
+        const a = splitArticle(rows[r][artCol] ?? '');
+        if (col.kind === 'base') {
+          const old = lc(a.base.trim());
+          rows.forEach((row, i) => {
+            const b = splitArticle(row[artCol] ?? '');
+            if (i === r || (old && lc(b.base.trim()) === old && groupKey(t0, i) === old)) row[artCol] = joinArticle({ ...b, base: v });
+          });
+          continue;
+        }
+        if (col.kind === 'parts') a.parts = partsFromText(v);
+        else a.mode = v;
+        rows[r][artCol] = joinArticle(a);
+      }
+    }
+    return { ...t0, rows, files };
+  };
+  const setCellText = (r: number, col: Col, text: string) => {
+    if (!table || val(r, col) === text) return;
+    commit(writeCells(table, [{ r, col, v: text }]));
+  };
+
+  /** Начать правку: запертая наследуемая ячейка — предложить отвязать. */
+  const startEdit = (r: number, col: Col) => {
+    if (!table || running) return;
+    const inf = info(r, col);
+    if (inf.inherit) {
+      if (!window.confirm(t('tbl.unlinkAsk', { col: col.label }))) return;
+      const unlinked = table.rows.map((_, i) => [...(table.unlinked?.[i] ?? [])]);
+      unlinked[r] = [...new Set([...unlinked[r], col.name])];
+      commit({ ...table, unlinked });
+      setEdit({ r, col: col.id, text: val(r, col) });
+      return;
+    }
+    if (!inf.edit) return;
+    setEdit({ r, col: col.id, text: col.kind === 'file' ? (table.files?.[r] ?? '') : val(r, col) });
+  };
+
+  // ——— строки: меню строки (⋯ или правый щелчок)
+  const focusAt = (r: number, colId: string, editIt = true) => {
+    const ci = cols.findIndex((c) => c.id === colId);
+    setRange({ r0: r, c0: ci, r1: r, c1: ci });
+    if (editIt) setEdit({ r, col: colId, text: '' });
+  };
+  const addConfig = (r: number) => {
+    if (!table) return;
+    const h = heads[r];
+    const at = groupEnd(table, r) + 1;
+    const row = [...table.rows[h]];
+    row[artCol] = art(h).base;
+    if (plans[h]?.kind === 'lampHead' || plans[r]?.kind === 'lamp') for (const c of LIGHT_COLUMNS) { const i = colIdx(table, c); if (i >= 0) row[i] = ''; }
+    commit(insertRows(table, at, [row]));
+    focusAt(at, 'parts');
+  };
+  const addMode = (r: number) => {
+    if (!table) return;
+    const row = [...table.rows[r]];
+    row[artCol] = joinArticle({ ...art(r), mode: '' });
+    commit(insertRows(table, r + 1, [row]));
+    focusAt(r + 1, 'mode');
+  };
+  const addArticle = (r: number | null) => {
+    if (!table) return;
+    const at = r == null ? table.rows.length : groupEnd(table, r) + 1;
+    commit(insertRows(table, at, [table.columns.map(() => '')]));
+    focusAt(at, 'base');
+  };
+  const relink = (r: number) => {
+    if (!table) return;
+    const unlinked = table.rows.map((_, i) => (i === r ? [] : [...(table.unlinked?.[i] ?? [])]));
+    commit({ ...table, unlinked });
+  };
+  const delRows = (only?: number) => {
+    if (!table) return;
+    const kill = only != null ? new Set([only]) : sel.size ? sel : focus != null ? new Set([focus]) : new Set<number>();
+    if (!kill.size) return;
+    commit(filterRows(table, (i) => !kill.has(i)));
+    setRange(null);
+  };
+  const openRowMenu = (r: number, x: number, y: number) => {
+    if (!table || running) return;
+    const hasUnl = (table.unlinked?.[r]?.length ?? 0) > 0;
+    setMenu({
+      x,
+      y,
+      items: [
+        { label: t('tbl.menu.addConfig'), onClick: () => addConfig(r) },
+        { label: t('tbl.menu.addMode'), onClick: () => addMode(r) },
+        { label: t('tbl.menu.addArticle'), onClick: () => addArticle(r) },
+        ...(hasUnl ? [{ label: t('tbl.menu.relink'), onClick: () => relink(r), sep: true }] : []),
+        { label: t('tbl.menu.delete'), onClick: () => delRows(r), sep: !hasUnl },
+      ],
+    });
+  };
 
   // ——— выделение диапазона ячеек
   const visRows = visible.map((p) => p.row);
@@ -353,39 +633,40 @@ export function TableBatch({ openFiles, folder }: Props) {
     if (!table || !range || running) return;
     const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
     const m = lines.map((l) => l.split('\t').map((x) => x.trim()));
-    const rows = table.rows.map((r) => [...r]);
-    const files = [...(table.files ?? table.rows.map(() => ''))];
+    let base = table;
+    const list: Array<{ r: number; col: Col; v: string }> = [];
     const vis = [...visRows];
     if (m.length === 1 && m[0].length === 1) {
-      for (const r of selRows) for (let ci = cMin; ci <= cMax; ci++) rows[r][order[ci]] = m[0][0];
+      for (const r of selRows) for (let ci = cMin; ci <= cMax; ci++) list.push({ r, col: cols[ci], v: m[0][0] });
     } else {
       const start = vis.indexOf(selRows[0] ?? range.r1);
+      const extra = filter === 'all' ? Math.max(0, start + m.length - vis.length) : 0;
+      if (extra) {
+        const n0 = base.rows.length;
+        base = insertRows(base, n0, Array.from({ length: extra }, () => base.columns.map(() => '')));
+        for (let i = 0; i < extra; i++) vis.push(n0 + i);
+      }
       for (let i = 0; i < m.length; i++) {
-        let r = vis[start + i];
-        if (r == null) {
-          if (filter !== 'all') break;
-          rows.push(table.columns.map(() => ''));
-          files.push('');
-          r = rows.length - 1;
-          vis.push(r);
-        }
+        const r = vis[start + i];
+        if (r == null) break;
         for (let j = 0; j < m[i].length; j++) {
           const ci = cMin + j;
-          if (ci >= order.length) break;
-          rows[r][order[ci]] = m[i][j];
+          if (ci >= cols.length) break;
+          list.push({ r, col: cols[ci], v: m[i][j] });
         }
       }
       const last = vis[Math.min(vis.length - 1, start + m.length - 1)];
-      setRange({ r0: vis[start], c0: cMin, r1: last, c1: Math.min(order.length - 1, cMin + Math.max(...m.map((x) => x.length)) - 1) });
+      setRange({ r0: vis[start], c0: cMin, r1: last, c1: Math.min(cols.length - 1, cMin + Math.max(...m.map((x) => x.length)) - 1) });
     }
-    commit({ ...table, rows, files });
+    commit(writeCells(base, list));
   };
   const copyText = () =>
-    table && range ? selRows.map((r) => order.slice(cMin, cMax + 1).map((c) => table.rows[r][c] ?? '').join('\t')).join('\n') : '';
+    table && range ? selRows.map((r) => cols.slice(cMin, cMax + 1).map((c) => val(r, c)).join('\t')).join('\n') : '';
   const clearRange = () => {
     if (!table || !range) return;
-    const rows = table.rows.map((r, i) => (sel.has(i) ? r.map((x, j) => (order.indexOf(j) >= cMin && order.indexOf(j) <= cMax ? '' : x)) : r));
-    commit({ ...table, rows });
+    const list: Array<{ r: number; col: Col; v: string }> = [];
+    for (const r of selRows) for (let ci = cMin; ci <= cMax; ci++) if (cols[ci].kind !== 'base' && cols[ci].kind !== 'file') list.push({ r, col: cols[ci], v: '' });
+    commit(writeCells(table, list));
   };
 
   // вставка / копирование / очистка / стрелки — когда фокус не в поле ввода
@@ -407,20 +688,20 @@ export function TableBatch({ openFiles, folder }: Props) {
       e.clipboardData?.setData('text/plain', copyText());
     };
     const onKey = (e: KeyboardEvent) => {
-      if (!outside(e) || !range || !table) return;
+      if (!outside(e) || !range || !table || menu || catalogOpen) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         clearRange();
       } else if (e.key === 'Enter' || e.key === 'F2') {
         e.preventDefault();
-        setEdit({ r: range.r1, c: order[range.c1], text: table.rows[range.r1]?.[order[range.c1]] ?? '' });
+        if (cols[range.c1]) startEdit(range.r1, cols[range.c1]);
       } else if (e.key.startsWith('Arrow')) {
         e.preventDefault();
         const vi = visRows.indexOf(range.r1);
         const dr = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
         const dc = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
         const r1 = visRows[Math.max(0, Math.min(visRows.length - 1, vi + dr))] ?? range.r1;
-        const c1 = Math.max(0, Math.min(order.length - 1, range.c1 + dc));
+        const c1 = Math.max(0, Math.min(cols.length - 1, range.c1 + dc));
         setRange(e.shiftKey ? { ...range, r1, c1 } : { r0: r1, c0: c1, r1, c1 });
       }
     };
@@ -442,10 +723,43 @@ export function TableBatch({ openFiles, folder }: Props) {
     }
   };
 
+  // ——— ширина колонок: перетаскивание границы в заголовке (запоминается)
+  const wOf = (id: string): number | undefined => widths[id] ?? DEF_W[id];
+  const startResize = (e: RMouseEvent, id: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const th = (e.currentTarget as HTMLElement).parentElement as HTMLElement;
+    const w0 = th.getBoundingClientRect().width;
+    const x0 = e.clientX;
+    let last = w0;
+    const move = (ev: MouseEvent) => {
+      last = Math.max(40, Math.round(w0 + ev.clientX - x0));
+      setWidths((w) => ({ ...w, [id]: last }));
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      setWidths((w) => {
+        const next = { ...w, [id]: last };
+        save('tbl-widths', next);
+        return next;
+      });
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+  const leftOf: Record<string, number> = { file: ST_W, base: ST_W + (wOf('file') ?? DEF_W.file) };
+  const colStyle = (id: string): CSSProperties | undefined => {
+    const w = wOf(id);
+    const st: CSSProperties = w ? { width: w, minWidth: w, maxWidth: w } : {};
+    if (id in leftOf) st.left = leftOf[id];
+    return w || id in leftOf ? st : undefined;
+  };
+
   // ——— запуск
   const run = async (onlySel: boolean) => {
     if (!table || !groups) return;
-    const targets = plans.filter((p) => (p.status === 'ok' || p.status === 'warning') && (!onlySel || sel.has(p.row)));
+    const targets = plans.filter((p) => (p.status === 'ok' || p.status === 'warning') && p.outputs.length && (!onlySel || sel.has(p.row)));
     if (!targets.length || !nFmt) return;
     setErr(null);
     setResult(null);
@@ -474,8 +788,7 @@ export function TableBatch({ openFiles, folder }: Props) {
       const pl = targets[i];
       setProgress({ done: i, total, current: pl.article });
       await tick();
-      const key = table.files?.[pl.row] || pl.article.toLowerCase();
-      const src = groupPhotometry(live.get(key) ?? live.get(sourceKey(pl.source ?? '')));
+      const src = groupPhotometry(live.get(pl.sourceKey ?? ''));
       if (!src) {
         errors.push({ file: pl.article, msg: t('tbl.msg.noSource') });
         continue;
@@ -509,8 +822,48 @@ export function TableBatch({ openFiles, folder }: Props) {
   const pct = progress ? Math.round((progress.done / Math.max(1, progress.total)) * 100) : 0;
   const selReady = plans.filter((p) => sel.has(p.row) && (p.status === 'ok' || p.status === 'warning')).length;
 
-  const chip = (ok: boolean | null, text: string) =>
-    ok == null ? <span /> : <span className={`tchip ${ok ? 'ok' : 'bad'}`}>{text}</span>;
+  /** Файлы для ячейки «Файл»: ещё не взятые в таблицу (кроме измерений ламп) и текущий файл строки. */
+  const freeFiles = (r: number) => {
+    if (!groups || !table) return [] as SourceGroup[];
+    const used = new Set(plans.filter((p) => p.row !== r && p.sourceKey).map((p) => p.sourceKey));
+    return [...groups.values()].filter((g) => !parseMeasure(g.base) && !used.has(g.key));
+  };
+
+  const saveMenu = (e: RMouseEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setMenu({
+      x: r.left,
+      y: r.bottom + 4,
+      items: (['xlsx', 'csv'] as const).map((k) => ({
+        label: t(k === 'xlsx' ? 'tbl.saveXlsx' : 'tbl.saveCsv'),
+        check: saveKind === k,
+        onClick: () => {
+          setSaveKind(k);
+          void saveTable(k);
+        },
+      })),
+    });
+  };
+
+  const renderCell = (r: number, col: Col) => {
+    if (!table) return null;
+    if (col.kind === 'file') {
+      const pl = plans[r];
+      if (!pl?.sourceFormats.length) return <span className="muted">—</span>;
+      return (
+        <>
+          {pl.source}
+          {pl.sourceFormats.length > 1 && <span className="tboth">{t('tbl.bothMark')}</span>}
+        </>
+      );
+    }
+    if (col.kind === 'parts') return art(r).parts.map((p, i) => <span key={i} className="tpart">{p}</span>);
+    if (col.kind === 'mode') {
+      const m = art(r).mode;
+      return m ? <span className="tmode">{m}</span> : null;
+    }
+    return val(r, col);
+  };
 
   return (
     <>
@@ -547,13 +900,14 @@ export function TableBatch({ openFiles, folder }: Props) {
         </div>
 
         <input ref={loadInput} type="file" accept=".xlsx,.csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadOwn(f); }} />
+        <input ref={catInput} type="file" accept=".xlsx,.csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadCatalog(f); }} />
 
         {err && <p className="error small">{err}</p>}
         {note && !err && <p className="muted small">{note}</p>}
 
         <div className="ttools">
-          <button className="ib" title={t('tbl.addRow')} aria-label={t('tbl.addRow')} disabled={!table || running} onClick={addRow}><Ico d={ICONS.addRow} /></button>
-          <button className="ib" title={t('tbl.delRows')} aria-label={t('tbl.delRows')} disabled={!table || running || (!sel.size && focus == null)} onClick={delRows}><Ico d={ICONS.delRow} /></button>
+          <button className="ib" title={t('tbl.addRow')} aria-label={t('tbl.addRow')} disabled={!table || running} onClick={() => addArticle(focus)}><Ico d={ICONS.addRow} /></button>
+          <button className="ib" title={t('tbl.delRows')} aria-label={t('tbl.delRows')} disabled={!table || running || (!sel.size && focus == null)} onClick={() => delRows()}><Ico d={ICONS.delRow} /></button>
           <span className="tsep" />
           <button className="ib" title={t('tbl.undo')} aria-label={t('tbl.undo')} disabled={!past.length || running} onClick={undo}><Ico d={ICONS.undo} /></button>
           <button className="ib" title={t('tbl.redo')} aria-label={t('tbl.redo')} disabled={!future.length || running} onClick={redo}><Ico d={ICONS.redo} /></button>
@@ -562,9 +916,22 @@ export function TableBatch({ openFiles, folder }: Props) {
           <span className="tsep" />
           <button className="ib" title={t('tbl.rebuild')} aria-label={t('tbl.rebuild')} disabled={!groups || running} onClick={rebuild}><Ico d={ICONS.refresh} /></button>
           <button className="ib" title={t('tbl.loadTable')} aria-label={t('tbl.loadTable')} disabled={running} onClick={() => loadInput.current?.click()}><Ico d={ICONS.load} /></button>
-          <button className="ib wide" title={t('tbl.saveXlsx')} aria-label={t('tbl.saveXlsx')} disabled={!table || running} onClick={() => void saveTable('xlsx')}><Ico d={ICONS.save} /><span>xlsx</span></button>
-          <button className="ib wide" title={t('tbl.saveCsv')} aria-label={t('tbl.saveCsv')} disabled={!table || running} onClick={() => void saveTable('csv')}><Ico d={ICONS.save} /><span>csv</span></button>
+          <span className="tsplit">
+            <button className="ib wide" title={t(saveKind === 'xlsx' ? 'tbl.saveXlsx' : 'tbl.saveCsv')} disabled={!table || running} onClick={() => void saveTable(saveKind)}><Ico d={ICONS.save} /><span>{saveKind}</span></button>
+            <button className="ib tcaret" title={t('tbl.saveFormat')} aria-label={t('tbl.saveFormat')} disabled={!table || running} onClick={saveMenu}><Ico d={ICONS.caret} size={14} /></button>
+          </span>
           {table && <span className="small muted tname">{tableName}{dirty ? ' •' : ''}</span>}
+          <span className="tsep" />
+          <button className="ib wide" title={t('tbl.cat.loadHint')} disabled={running} onClick={() => catInput.current?.click()}>
+            <Ico d={ICONS.bulb} />
+            <span>{catalog ? t('tbl.cat.name', { name: catalog.name.replace(/\.(xlsx|csv)$/i, ''), n: catalog.lamps.length }) : t('tbl.cat.load')}</span>
+          </button>
+          {catalog && (
+            <>
+              <button className="ib" title={t('tbl.cat.open')} aria-label={t('tbl.cat.open')} onClick={() => setCatalogOpen(true)}><Ico d={ICONS.table} /></button>
+              <button className="ib wide" title={t('tbl.cat.substituteHint')} disabled={!table || running} onClick={substitute}><Ico d={ICONS.plug} /><span>{t('tbl.cat.substitute')}</span></button>
+            </>
+          )}
           <span className="grow" />
           {table && (
             <span className="tfilters" role="group">
@@ -587,24 +954,35 @@ export function TableBatch({ openFiles, folder }: Props) {
               <thead>
                 <tr>
                   <th className="tst" />
-                  <th className="tfile">{t('tbl.file')}</th>
-                  {order.map((c) => (
-                    <th key={c} className={c === artCol ? 'tart' : ''}>{table.columns[c]}</th>
+                  {cols.map((col) => (
+                    <th key={col.id} className={col.id in leftOf ? `tstick${col.id === 'base' ? ' tlast' : ''}` : ''} style={colStyle(col.id)} title={col.title}>
+                      {col.label}
+                      <span className="trz" onMouseDown={(e) => startResize(e, col.id)} onDoubleClick={() => setWidths((w) => { const n = { ...w }; delete n[col.id]; save('tbl-widths', n); return n; })} />
+                    </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {visible.map((pl) => {
+                {visible.map((pl, vi) => {
                   const r = pl.row;
                   const errCols = new Map<string, { text: string; level: RowMessage['level'] }>();
                   for (const m of pl.messages) {
                     if (!m.col) continue;
-                    const k = m.col.toLowerCase();
+                    const k = m.col === 'LuminaireNumber' ? 'base' : lc(m.col);
                     const prev = errCols.get(k);
                     errCols.set(k, { text: (prev ? `${prev.text}\n` : '') + msgText(m), level: prev?.level === 'error' || m.level === 'error' ? 'error' : 'warning' });
                   }
+                  const grp = heads[r] === r && vi > 0;
                   return (
-                    <tr key={r} className={`${sel.has(r) ? 'rsel' : ''}${focus === r ? ' rfocus' : ''}`}>
+                    <tr
+                      key={r}
+                      className={`${sel.has(r) ? 'rsel' : ''}${focus === r ? ' rfocus' : ''}${grp ? ' tgrp' : ''}`}
+                      onContextMenu={(e) => {
+                        if (edit) return;
+                        e.preventDefault();
+                        openRowMenu(r, e.clientX, e.clientY);
+                      }}
+                    >
                       <td
                         className={`tst st-${pl.status}`}
                         title={pl.messages.map(msgText).join('\n')}
@@ -612,32 +990,45 @@ export function TableBatch({ openFiles, folder }: Props) {
                           if (e.button !== 0) return;
                           e.preventDefault();
                           dragRef.current = true;
-                          setRange(e.shiftKey && range ? { ...range, r1: r, c0: 0, c1: order.length - 1 } : { r0: r, c0: 0, r1: r, c1: order.length - 1 });
+                          setRange(e.shiftKey && range ? { ...range, r1: r, c0: 0, c1: cols.length - 1 } : { r0: r, c0: 0, r1: r, c1: cols.length - 1 });
                         }}
-                        onMouseEnter={() => dragRef.current && range && setRange({ ...range, r1: r, c0: 0, c1: order.length - 1 })}
+                        onMouseEnter={() => dragRef.current && range && setRange({ ...range, r1: r, c0: 0, c1: cols.length - 1 })}
                       >
+                        <span className="tnum">{r + 1}</span>
                         <StatusIcon s={pl.status} />
+                        <button
+                          className="tmore"
+                          aria-label={t('tbl.menu.title')}
+                          title={t('tbl.menu.title')}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                            openRowMenu(r, b.left, b.bottom + 2);
+                          }}
+                        >
+                          <Ico d={ICONS.more} size={14} />
+                        </button>
                       </td>
-                      <td className="tfile" title={pl.messages.filter((m) => m.level === 'info').map(msgText).join('\n') || pl.source}>
-                        {pl.sourceFormats.length ? (
-                          <>
-                            {pl.source}
-                            {pl.sourceFormats.length > 1 && <span className="tboth">{t('tbl.bothMark')}</span>}
-                          </>
-                        ) : (
-                          <span className="muted">—</span>
-                        )}
-                      </td>
-                      {order.map((c) => {
-                        const name = table.columns[c].toLowerCase();
-                        const bad = errCols.get(name);
-                        const isEdit = edit && edit.r === r && edit.c === c;
-                        const ci = order.indexOf(c);
+                      {cols.map((col, ci) => {
+                        const inf = info(r, col);
+                        const bad = errCols.get(col.kind === 'data' ? col.name : col.kind);
+                        const isEdit = edit && edit.r === r && edit.col === col.id;
+                        const title = bad?.text ?? (inf.inherit ? t('tbl.inheritHint') : inf.unlinked ? t('tbl.unlinkedHint') : col.kind === 'file' ? pl.messages.filter((m) => m.level === 'info').map(msgText).join('\n') || pl.source : inf.cls === 'tcat' ? t('tbl.cat.fromCatalog') : inf.cls === 'tcalc' ? t('tbl.cat.calc') : undefined);
+                        const cls = [
+                          col.id in leftOf ? 'tstick' : '',
+                          col.id === 'base' ? 'tlast' : '',
+                          inf.cls,
+                          bad ? (bad.level === 'error' ? 'terr' : 'twarn') : '',
+                          !isEdit && inRange(r, ci) ? 'tin' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ');
                         return (
                           <td
-                            key={c}
-                            className={`${c === artCol ? 'tart ' : ''}${bad ? (bad.level === 'error' ? 'terr ' : 'twarn ') : ''}${!isEdit && inRange(r, ci) ? 'tin' : ''}`}
-                            title={bad?.text}
+                            key={col.id}
+                            className={cls}
+                            style={colStyle(col.id)}
+                            title={title}
                             onMouseDown={(e) => {
                               if (e.button !== 0 || isEdit) return;
                               e.preventDefault();
@@ -645,38 +1036,52 @@ export function TableBatch({ openFiles, folder }: Props) {
                               setRange(e.shiftKey && range ? { ...range, r1: r, c1: ci } : { r0: r, c0: ci, r1: r, c1: ci });
                             }}
                             onMouseEnter={() => dragRef.current && range && setRange({ ...range, r1: r, c1: ci })}
-                            onDoubleClick={() => !running && setEdit({ r, c, text: table.rows[r][c] ?? '' })}
+                            onDoubleClick={() => startEdit(r, col)}
                           >
-                            {isEdit ? (
+                            {isEdit && col.kind === 'file' ? (
+                              <select
+                                autoFocus
+                                className="tedit"
+                                value={edit.text}
+                                onChange={(e) => {
+                                  setCellText(r, col, e.target.value);
+                                  setEdit(null);
+                                }}
+                                onBlur={() => setEdit(null)}
+                                onKeyDown={(e) => e.key === 'Escape' && setEdit(null)}
+                              >
+                                <option value="">{t('tbl.fileByArticle')}</option>
+                                {freeFiles(r).map((g) => (
+                                  <option key={g.key} value={g.key}>{groupPhotometry(g)?.name ?? g.base}</option>
+                                ))}
+                              </select>
+                            ) : isEdit ? (
                               <input
                                 autoFocus
                                 className="tedit"
                                 value={edit.text}
                                 onChange={(e) => setEdit({ ...edit, text: e.target.value })}
                                 onBlur={() => {
-                                  setCell(r, c, edit.text.trim());
+                                  setCellText(r, col, edit.text.trim());
                                   setEdit(null);
                                 }}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter' || e.key === 'Tab') {
                                     e.preventDefault();
-                                    setCell(r, c, edit.text.trim());
-                                    const i = order.indexOf(c);
-                                    const nc = e.key === 'Tab' ? order[(i + (e.shiftKey ? -1 : 1) + order.length) % order.length] : c;
-                                    const vi = visRows.indexOf(r);
-                                    const nr = e.key === 'Enter' ? (visRows[Math.min(vi + 1, visRows.length - 1)] ?? r) : r;
-                                    const nci = order.indexOf(nc);
+                                    setCellText(r, col, edit.text.trim());
+                                    const nci = e.key === 'Tab' ? (ci + (e.shiftKey ? -1 : 1) + cols.length) % cols.length : ci;
+                                    const vix = visRows.indexOf(r);
+                                    const nr = e.key === 'Enter' ? (visRows[Math.min(vix + 1, visRows.length - 1)] ?? r) : r;
                                     setEdit(null);
                                     setRange({ r0: nr, c0: nci, r1: nr, c1: nci });
                                   } else if (e.key === 'Escape') setEdit(null);
                                 }}
-                                onContextMenu={(e) => {
-                                  e.preventDefault();
-                                  setEdit({ ...edit, text: '' });
-                                }}
                               />
                             ) : (
-                              table.rows[r][c]
+                              <>
+                                {renderCell(r, col)}
+                                {inf.unlinked && <span className="tunl-mark"><Ico d={ICONS.unlink} size={12} /></span>}
+                              </>
                             )}
                           </td>
                         );
@@ -695,10 +1100,11 @@ export function TableBatch({ openFiles, folder }: Props) {
         {focusPlan && focusPlan.status !== 'empty' && (
           <div className="tdet small">
             <b>{focusPlan.article || '—'}</b>
+            {focusPlan.kind === 'lampHead' && <> — {t('tbl.detBase')}</>}
             {focusPlan.source && (
               <>
                 {' — '}
-                {t('tbl.detSource', { file: focusPlan.source })} · {t('tbl.detSym', { sym: focusPlan.symmetry ? t(`ops.sym_${focusPlan.symmetry}`) : t('tbl.symNone') })} · {t('tbl.detNorm')}
+                {t('tbl.detSource', { file: focusPlan.source })} · {t('tbl.detSym', { sym: focusPlan.symmetry ? t(`ops.sym_${focusPlan.symmetry}`) : t('tbl.symNone') })} · {t(focusPlan.kind === 'lamp' ? 'tbl.detNormLamp' : 'tbl.detNorm')}
               </>
             )}
             {focusPlan.outputs.length > 0 && focusPlan.status !== 'error' && (
@@ -708,7 +1114,7 @@ export function TableBatch({ openFiles, folder }: Props) {
               </div>
             )}
             {focusPlan.messages.map((m, i) => (
-              <div key={i} className={m.level === 'error' ? 'error' : 'warn'}>{msgText(m)}</div>
+              <div key={i} className={m.level === 'error' ? 'error' : m.level === 'warning' ? 'warn' : 'muted'}>{msgText(m)}</div>
             ))}
           </div>
         )}
@@ -753,6 +1159,60 @@ export function TableBatch({ openFiles, folder }: Props) {
           </div>
         )}
       </footer>
+
+      {menu && <PopMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {catalogOpen && catalog && <CatalogWindow catalog={catalog} onClose={() => setCatalogOpen(false)} />}
     </>
+  );
+}
+
+/** Каталог ламп — отдельное окно, только просмотр. */
+function CatalogWindow({ catalog, onClose }: { catalog: { name: string; lamps: CatalogLamp[] }; onClose: () => void }) {
+  const { t } = useTranslation();
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', k, true);
+    return () => window.removeEventListener('keydown', k, true);
+  }, [onClose]);
+  const sockets = [...new Set(catalog.lamps.map((l) => l.socket))];
+  return createPortal(
+    <div className="modal-backdrop tcat-backdrop" onClick={onClose}>
+      <div className="modal tcat-win" role="dialog" aria-label={t('tbl.cat.title')} onClick={(e) => e.stopPropagation()}>
+        <header>
+          <h2>{t('tbl.cat.title')} <span className="muted small">· {catalog.name} · {t('tbl.cat.count', { n: catalog.lamps.length, s: sockets.length })}</span></h2>
+          <button className="link" aria-label={t('style.close')} onClick={onClose}>×</button>
+        </header>
+        <div className="modal-body">
+          <div className="tgrid tcat-grid">
+            <table>
+              <thead>
+                <tr>
+                  {(['article', 'socket', 'flux', 'cct', 'cri', 'watts', 'angle'] as const).map((k) => <th key={k}>{t(`tbl.cat.h.${k}`)}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {catalog.lamps.map((l, i) => (
+                  <tr key={i}>
+                    <td>{l.article}</td>
+                    <td>{l.socket}</td>
+                    <td>{Number.isFinite(l.flux) ? l.flux : ''}</td>
+                    <td>{l.cct}</td>
+                    <td>{l.cri}</td>
+                    <td>{l.watts ?? ''}</td>
+                    <td>{l.angle != null ? `${l.angle}°` : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
