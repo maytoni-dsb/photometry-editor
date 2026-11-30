@@ -1,12 +1,14 @@
 /**
  * Пакетная обработка по таблице ImportData (как скрипт MATLAB заказчика):
- * строка таблицы = артикул; исходный файл в папке photometry ищется по артикулу (LDT приоритетнее IES);
+ * строка таблицы = артикул. С v0.32 таблица строится сама по файлам (открытым или из подключённой папки):
+ * строка — файл (пара IES + LDT одного артикула — одна строка, берётся LDT); свою таблицу можно загрузить —
+ * строки сопоставляются по артикулу, непустые ячейки заменяют значения из файлов;
  * тело симметрируется по SymmetryIndicator, нормируется (1000 лм × поток из таблицы), поля заполняются
  * из таблицы. NumberOfLampSets > 1 — по файлу на каждый комплект: «<артикул> @ <CCT>K».
  *
  * Размеры в таблице — в метрах (лист Info), в модели — мм. Ширина 0 — круглая форма (длина = диаметр).
  */
-import { applyOp, type Issue, type LampSet, type Photometry, type Symmetry } from '../core/index';
+import { applyOp, summarize, type Issue, type LampSet, type Photometry, type Symmetry } from '../core/index';
 
 /** Известные колонки (имена как в шаблоне ImportData; сравнение без учёта регистра). */
 export const IMPORT_COLUMNS = [
@@ -39,10 +41,16 @@ export interface ImportTable {
   columns: string[];
   /** Ячейки как текст. */
   rows: string[][];
+  /**
+   * Источник строки — ключ файла (имя без расширения, нижний регистр); '' — строка без файла (добавлена
+   * вручную или из загруженной таблицы): тогда файл ищется по LuminaireNumber.
+   */
+  files?: string[];
 }
 
 export interface RowMessage {
-  level: 'error' | 'warning';
+  /** info — пометка, не влияет на состояние строки (напр. «есть и IES, и LDT»). */
+  level: 'error' | 'warning' | 'info';
   code: string;
   col?: ImportColumn;
   params?: Record<string, string | number>;
@@ -143,14 +151,15 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex): RowP
 
   for (const c of ['LuminaireNumber', 'LuminousFlux'] as const) if (colIdx(t, c) < 0) err('noColumn', undefined, { col: c });
 
+  const key = t.files?.[row] || article.toLowerCase();
   if (!article) err('noArticle', 'LuminaireNumber');
-  else {
-    const src = sources.get(article.toLowerCase());
+  if (key) {
+    const src = sources.get(key);
     if (!src) err('noSource', 'LuminaireNumber');
     else {
       plan.source = src.ldt ?? src.ies;
       plan.sourceFormats = [...(src.ldt ? (['LDT'] as const) : []), ...(src.ies ? (['IES'] as const) : [])];
-      if (src.ldt && src.ies) warn('bothFormats', 'LuminaireNumber', { file: src.ldt });
+      if (src.ldt && src.ies) msgs.push({ level: 'info', code: 'bothFormats', params: { file: src.ldt } });
     }
   }
 
@@ -208,7 +217,7 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex): RowP
       cct: ccts[i],
     }));
   }
-  plan.status = msgs.some((m) => m.level === 'error') ? 'error' : msgs.length ? 'warning' : 'ok';
+  plan.status = msgs.some((m) => m.level === 'error') ? 'error' : msgs.some((m) => m.level === 'warning') ? 'warning' : 'ok';
   return plan;
 }
 
@@ -291,4 +300,175 @@ export function applyRow(p0: Photometry, t: ImportTable, row: number, set: numbe
     luminousHeights: [0, 0, 0, 0],
   };
   return { photometry: q, issues, ityp: g('TypeIndicator') !== '' && Number.isInteger(ityp) ? ityp : undefined };
+}
+
+// ——— таблица по файлам (v0.32)
+
+/** Файл-источник: формат и разобранная фотометрия. */
+export interface SourceFile {
+  /** Имя файла с расширением. */
+  name: string;
+  fmt: 'ies' | 'ldt';
+  photometry: Photometry;
+}
+
+/** Файлы одного артикула (имя без расширения). */
+export interface SourceGroup {
+  key: string;
+  /** Имя без расширения, как в файле. */
+  base: string;
+  ldt?: SourceFile;
+  ies?: SourceFile;
+}
+
+export const sourceKey = (name: string) => name.replace(/\.(ies|ldt)$/i, '').trim().toLowerCase();
+
+/** Группы по артикулу (имени без расширения), в порядке первых появлений. */
+export function groupSources(files: SourceFile[]): Map<string, SourceGroup> {
+  const m = new Map<string, SourceGroup>();
+  for (const f of files) {
+    const key = sourceKey(f.name);
+    const g = m.get(key) ?? { key, base: f.name.replace(/\.(ies|ldt)$/i, '').trim() };
+    g[f.fmt] = f;
+    m.set(key, g);
+  }
+  return m;
+}
+
+/** Индекс для planRow по группам. */
+export const groupIndex = (groups: Map<string, SourceGroup>): SourceIndex =>
+  new Map([...groups].map(([k, g]) => [k, { ldt: g.ldt?.name, ies: g.ies?.name }]));
+
+/** Фотометрия строки: LDT приоритетнее IES. */
+export const groupPhotometry = (g: SourceGroup | undefined): SourceFile | undefined => g?.ldt ?? g?.ies;
+
+const trimNum = (v: number, d: number) => (Number.isFinite(v) ? String(Number(v.toFixed(d))) : '');
+const metres = (mm: number) => trimNum(mm / 1000, 4);
+
+/**
+ * Строка таблицы по фотометрии файла (обратное к applyRow): размеры в метрах (ширина 0 — круг), комплекты
+ * ламп — списками через запятую, поток комплекта — поток светильника × Φк / Φ1, симметрия 0 (не менять),
+ * TypeIndicator пусто (Ityp — по правилу записи).
+ */
+export function rowFromPhotometry(p: Photometry, article: string, columns: string[]): string[] {
+  const lamps = p.lamps.length ? p.lamps : [{ count: 1, flux: null, type: '', cct: '', cri: '', watts: p.inputWatts }];
+  const total = summarize(p).flux.total;
+  const f1 = lamps[0].flux ?? 0;
+  const join = (xs: string[]) => (xs.every((x) => x === xs[0]) ? xs[0] : xs.join(', '));
+  const v: Partial<Record<ImportColumn, string>> = {
+    Company: 'MAYTONI GmbH',
+    LuminaireNumber: article,
+    LuminaireName: p.meta.luminaireName,
+    TypeIndicator: '',
+    SymmetryIndicator: '0',
+    LuminaireLength: metres(p.luminaire.length),
+    LuminaireWidth: metres(p.luminaire.shape === 'circle' ? 0 : p.luminaire.width),
+    LuminaireHeight: metres(p.luminaire.height),
+    LEOlength: metres(p.luminous.length),
+    LEOwidth: metres(p.luminous.shape === 'circle' ? 0 : p.luminous.width),
+    NumberOfLampSets: String(lamps.length),
+    NumberOfLamps: join(lamps.map((l) => String(p.absolute ? -1 : l.count))),
+    LampType: join(lamps.map((l) => l.type.trim())),
+    LuminousFlux: join(lamps.map((l) => trimNum(f1 > 0 && l.flux != null ? (total * l.flux) / f1 : total, 1))),
+    CCT: join(lamps.map((l) => l.cct.trim())),
+    CRI: join(lamps.map((l) => l.cri.trim())),
+    Power: join(lamps.map((l) => (l.watts != null ? trimNum(l.watts, 2) : ''))),
+  };
+  return columns.map((c) => {
+    const k = IMPORT_COLUMNS.find((x) => x.toLowerCase() === c.toLowerCase());
+    return k ? (v[k] ?? '') : '';
+  });
+}
+
+/** Таблица по группам файлов: строка на артикул, ID — по порядку. */
+export function tableFromSources(groups: Map<string, SourceGroup>): ImportTable {
+  const columns = [...IMPORT_COLUMNS];
+  const rows: string[][] = [];
+  const files: string[] = [];
+  for (const g of groups.values()) {
+    const f = groupPhotometry(g);
+    if (!f) continue;
+    const r = rowFromPhotometry(f.photometry, g.base, columns);
+    r[0] = String(rows.length + 1);
+    rows.push(r);
+    files.push(g.key);
+  }
+  return { columns, rows, files };
+}
+
+/**
+ * Загрузить свою таблицу поверх построенной: строки сопоставляются по артикулу (LuminaireNumber, без учёта
+ * регистра; или по ключу файла строки), непустые ячейки загруженной таблицы заменяют значения из файлов;
+ * незнакомые колонки добавляются; строки без пары добавляются в конец (без файла — будет ошибка «нет файла»).
+ */
+export function mergeTable(base: ImportTable, loaded: ImportTable): { table: ImportTable; matched: number; added: number } {
+  const columns = [...base.columns];
+  for (const c of loaded.columns) if (c && !columns.some((x) => x.toLowerCase() === c.toLowerCase())) columns.push(c);
+  const at = (cols: string[], name: string) => cols.findIndex((x) => x.toLowerCase() === name.toLowerCase());
+  const rows = base.rows.map((r) => columns.map((c) => { const i = at(base.columns, c); return i < 0 ? '' : (r[i] ?? ''); }));
+  const files = [...(base.files ?? base.rows.map(() => ''))];
+  const artB = at(columns, 'LuminaireNumber');
+  const artL = at(loaded.columns, 'LuminaireNumber');
+  let matched = 0;
+  let added = 0;
+  for (const lr of loaded.rows) {
+    if (lr.every((x) => !x.trim())) continue;
+    const art = (artL >= 0 ? lr[artL] : '').trim().toLowerCase();
+    let ri = art ? rows.findIndex((r, i) => (artB >= 0 && r[artB].trim().toLowerCase() === art) || files[i] === art) : -1;
+    if (ri < 0) {
+      rows.push(columns.map(() => ''));
+      files.push('');
+      ri = rows.length - 1;
+      added++;
+    } else matched++;
+    loaded.columns.forEach((c, li) => {
+      const v = (lr[li] ?? '').trim();
+      const bi = at(columns, c);
+      if (v !== '' && bi >= 0) rows[ri][bi] = v;
+    });
+  }
+  return { table: { columns, rows, files }, matched, added };
+}
+
+/** CSV: «;» (Excel в русской локали), UTF-8 с BOM. */
+export function tableToCsv(t: ImportTable): string {
+  const q = (v: string) => (/[;"\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  return '\ufeff' + tableToCells(t).map((r) => r.map((v) => q(v ?? '')).join(';')).join('\r\n') + '\r\n';
+}
+
+/** Чтение CSV: разделитель — «;», «,» или табуляция (по первой строке), кавычки по RFC 4180. */
+export function cellsFromCsv(text: string): string[][] {
+  const src = text.replace(/^\ufeff/, '');
+  const first = src.split(/\r?\n/, 1)[0] ?? '';
+  const cnt = (ch: string) => first.split(ch).length - 1;
+  const sep = cnt(';') >= cnt(',') && cnt(';') >= cnt('\t') ? ';' : cnt('\t') > cnt(',') ? '\t' : ',';
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cur = '';
+  let inQ = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQ) {
+      if (ch === '"' && src[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') inQ = false;
+      else cur += ch;
+    } else if (ch === '"') inQ = true;
+    else if (ch === sep) {
+      row.push(cur);
+      cur = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && src[i + 1] === '\n') i++;
+      row.push(cur);
+      rows.push(row);
+      row = [];
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur !== '' || row.length) {
+    row.push(cur);
+    rows.push(row);
+  }
+  return rows;
 }

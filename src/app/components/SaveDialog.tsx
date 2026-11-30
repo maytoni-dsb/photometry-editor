@@ -9,6 +9,7 @@ import { houseIES, houseLDT } from '../../batch/house';
 import { duplicateSources, savePlan, sourceSuffix, type IesMode, type LdtMode } from '../../batch/sources';
 import { type OpenFile } from '../doc';
 import { saveBase } from '../actions';
+import { IesDimsToggle } from './IesDimsToggle';
 import { canWriteFolders, writeInto } from '../project-folder';
 import { safeFileName, saveFile } from '../save-file';
 import { load, save } from '../storage';
@@ -113,6 +114,8 @@ export function SaveDialog({ file, onClose, onSaved }: { file: OpenFile; onClose
                 <button key={k} className={fmt[k] ? 'on' : ''} aria-pressed={fmt[k]} onClick={() => setFmt({ ...fmt, [k]: !fmt[k] })}>{k.toUpperCase()}</button>
               ))}
             </span>
+            <span />
+            <IesDimsToggle disabled={!fmt.ies} />
             {many && (
               <>
                 <span className="tlbl">IES</span>

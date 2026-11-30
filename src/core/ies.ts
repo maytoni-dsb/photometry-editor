@@ -9,6 +9,7 @@ import { issue, type Issue } from './issues';
 import {
   emptyDimensions,
   emptyMetadata,
+  luminaireWatts,
   type Dimensions,
   type ParseResult,
   type Photometry,
@@ -204,7 +205,8 @@ export function parseIES(input: string | Uint8Array, fileName = ''): ParseResult
       },
     ],
     inputWatts,
-    luminaire: emptyDimensions(),
+    // v0.32: размеры IES — и корпус, и световое отверстие (MAYTONI пишет в IES размеры корпуса, другие — отверстия)
+    luminaire: dimsFromIes(width, length, height, toMm),
     luminous: dimsFromIes(width, length, height, toMm),
     meta,
     ies: {
@@ -231,7 +233,14 @@ export interface WriteIesOptions {
   keepCustomKeywords?: boolean;
   /** Точный список ключевых слов в нужном порядке (вместо собранных из модели) — правила оформления. */
   keywords?: Array<[string, string]>;
+  /**
+   * Что писать в строку размеров (width, length, height): 'housing' — корпус (по умолчанию, правило MAYTONI;
+   * нет размеров корпуса — отверстие), 'luminous' — световое отверстие (как в LM-63).
+   */
+  dims?: IesDims;
 }
+
+export type IesDims = 'housing' | 'luminous';
 
 /** Ширина строки значений: LM-63-2002 допускает до 256 символов. */
 function wrapValues(values: string[], maxLen = 132): string[] {
@@ -297,8 +306,8 @@ export function writeIES(p: Photometry, opts: WriteIesOptions = {}): string {
     out.push(...wrapValues(tilt.factors.map((x) => fmt(x))));
   } else out.push('TILT=NONE');
 
-  // геометрия: всегда метры
-  const lum = p.luminous;
+  // геометрия: всегда метры; размеры корпуса (по умолчанию) или светового отверстия — opts.dims
+  const lum = (opts.dims ?? 'housing') === 'housing' && p.luminaire.length > 0 ? p.luminaire : p.luminous;
   // IES: width — вдоль C90–C270 (= длина модели), length — вдоль C0–C180 (= ширина модели)
   let w = lum.length / 1000;
   let l = lum.width / 1000;
@@ -318,7 +327,7 @@ export function writeIES(p: Photometry, opts: WriteIesOptions = {}): string {
   const nLamps = lamp ? Math.max(1, Math.abs(Math.round(lamp.count)) || 1) : 1;
   const lumens = p.absolute || !lamp || lamp.flux == null ? -1 : lamp.flux / nLamps;
   const ptype = p.photometryType === 'C' ? 1 : p.photometryType === 'B' ? 2 : 3;
-  const watts = p.inputWatts ?? lamp?.watts ?? 0;
+  const watts = luminaireWatts(p) ?? 0;
   out.push(
     [nLamps, lumens === -1 ? '-1' : fmt(lumens, 3), '1', p.vAngles.length, hAngles.length, ptype, 2, fmt(w, 4), fmt(l, 4), fmt(h, 4)].join(' '),
   );

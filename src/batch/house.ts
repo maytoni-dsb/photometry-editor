@@ -12,7 +12,7 @@
  *  - LDT, строка 11 — имя файла, под которым он записывается.
  * Дата — ДД.ММ.ГГГГ.
  */
-import { compactSymmetry, writeIES, writeLDT, typeBToC, type Photometry, type WriteIesOptions } from '../core/index';
+import { compactSymmetry, writeIES, writeLDT, typeBToC, type IesDims, type Photometry, type WriteIesOptions } from '../core/index';
 
 /**
  * Перед записью: тип B → C, полная сетка с фактической симметрией сворачивается (Isym 1–4 в LDT, последний
@@ -30,6 +30,8 @@ export interface HouseContext {
   version: string;
   /** Дата ДД.ММ.ГГГГ; по умолчанию — сегодня. */
   date?: string;
+  /** Что писать в строку размеров IES: корпус (по умолчанию) или световое отверстие. */
+  iesDims?: IesDims;
 }
 
 export function houseDate(d = new Date()): string {
@@ -75,7 +77,7 @@ export function houseIesKeywords(p: Photometry, ctx: HouseContext): Array<[strin
 /** Текст IES по правилам оформления. */
 export function houseIES(p: Photometry, ctx: HouseContext, opts: WriteIesOptions = {}): string {
   const q = applyHouse(forWrite(p), ctx);
-  return writeIES(q, { lineEnding: 'CRLF', ...opts, keywords: houseIesKeywords(q, ctx) });
+  return writeIES(q, { lineEnding: 'CRLF', ...opts, dims: opts.dims ?? ctx.iesDims ?? 'housing', keywords: houseIesKeywords(q, ctx) });
 }
 
 /** Во сколько раз длина должна превосходить ширину, чтобы светильник считался линейным (Ityp 2). */

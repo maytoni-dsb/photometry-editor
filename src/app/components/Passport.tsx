@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { beamAngles, canCutToLower, compactSymmetry, naturalSteps } from '../../core/index';
+import { HOUSE_MANUFACTURER } from '../../batch/house';
 import type { Dimensions, Lang, LampSet, Metadata, OpSpec, Photometry } from '../../core/index';
 import type { OpenFile } from '../doc';
 import { LuminaireDrawing } from './LuminaireDrawing';
@@ -260,10 +261,12 @@ export function Passport({ file, onPatch, onOp }: { file: OpenFile; onPatch: Pas
         <section className="card">
           <h3>{t('passport.luminaire')}</h3>
           <dl className="kv grid2">
-            {(['manufacturer', 'luminaireName', 'article', 'testReport', 'testLab', 'date', 'issueDate'] as const).map((k) =>
+            {/* производитель — всегда MAYTONI GmbH (так и записывается в файлы), не редактируется */}
+            {kv(t('passport.manufacturer'), <span className="pe-fixed" title={t('passport.manufacturerFixed')}>{HOUSE_MANUFACTURER}</span>, 'manufacturer')}
+            {(['luminaireName', 'article', 'testReport', 'testLab', 'date', 'issueDate'] as const).map((k) =>
               kv(t(`passport.${k}`), <EditText value={meta[k]} onCommit={(v) => setMeta(k, v)} />, k),
             )}
-            {kv(t('passport.inputWatts'), <EditNum value={p.inputWatts} onCommit={(v) => onPatch(label(t('passport.inputWatts')), (q) => (q.inputWatts = v))} unit={t("unit.w")} step={1} width="100%" />)}
+            {/* мощность светильника не задаётся — сумма мощностей источников (таблица «Источники света») */}
           </dl>
         </section>
 

@@ -184,3 +184,13 @@ export function totalLampFlux(p: Photometry): number | null {
   const f = p.lamps[0]?.flux;
   return f != null && f > 0 ? f : null;
 }
+
+/**
+ * Мощность светильника, Вт: сумма мощностей комплектов ламп (в LDT мощность комплекта — полная, с ПРА);
+ * если ни у одного комплекта мощность не задана — inputWatts (IES), иначе null. С v0.32 мощность светильника
+ * отдельно не задаётся — только у источников.
+ */
+export function luminaireWatts(p: Pick<Photometry, 'lamps' | 'inputWatts'>): number | null {
+  const ws = p.lamps.map((l) => l.watts).filter((w): w is number => w != null && Number.isFinite(w));
+  return ws.length ? ws.reduce((a, b) => a + b, 0) : p.inputWatts;
+}

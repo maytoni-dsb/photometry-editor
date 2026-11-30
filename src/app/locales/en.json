@@ -135,7 +135,8 @@
     "importNone": "the table has no rows with Type, Luminous flux or CCT columns",
     "importError": "Could not load sources: {{msg}}",
     "luminousTooBig": "The luminous area cannot be larger than the housing",
-    "dupSources": "Sources {{list}} would get the same file names — set different CCTs or lamp articles (“LED / <article>”)."
+    "dupSources": "Sources {{list}} would get the same file names — set different CCTs or lamp articles (“LED / <article>”).",
+    "manufacturerFixed": "Manufacturer in all files is MAYTONI GmbH"
   },
   "sym": {
     "none": "none",
@@ -656,7 +657,7 @@
     "warnings": "Warnings only",
     "errors": "Errors only",
     "hint": "Drag to select cells (Shift — extend, click the icon on the left — whole row). Ctrl+C / Ctrl+V — copy and paste (also from Excel; a single value fills the selection), Delete — clear. Double-click, Enter or F2 — edit a cell. Ctrl + wheel scrolls horizontally.",
-    "emptyStart": "Choose a project folder or create a new table",
+    "emptyStart": "Open files or connect a folder — the table is built from them",
     "emptyNoTable": "No table found: choose an .xlsx file or create a new table",
     "detSource": "source {{file}}",
     "detSym": "symmetry: {{sym}}",
@@ -664,7 +665,7 @@
     "detNorm": "normalized: flux from the table (1000 lm × Φ)",
     "detOut": "Output: {{n}}",
     "needTable": "No table",
-    "needSources": "No source folder",
+    "needSources": "No files: open files or connect a folder",
     "needFormat": "Choose a format: IES and / or LDT",
     "summary": "Ready rows: {{ok}} · skipped: {{skip}} · output files: {{files}}",
     "runSelected": "Selected only",
@@ -673,7 +674,7 @@
     "msg": {
       "noColumn": "The table has no {{col}} column",
       "noArticle": "No article number",
-      "noSource": "No file with this article in the source folder",
+      "noSource": "No file with this article among the sources",
       "bothFormats": "Both IES and LDT exist — LDT is used ({{file}})",
       "badSymmetry": "SymmetryIndicator must be 0…4 (now “{{v}}”)",
       "badType": "TypeIndicator must be 0…3 (now “{{v}}”)",
@@ -687,7 +688,23 @@
       "duplicate": "Duplicate article (row {{row}})"
     },
     "paste": "Paste into selected cells (Ctrl+V)",
-    "pasteDenied": "The browser did not allow reading the clipboard — press Ctrl+V"
+    "pasteDenied": "The browser did not allow reading the clipboard — press Ctrl+V",
+    "source": "Sources",
+    "srcOpen": "Open files ({{n}})",
+    "srcFolder": "Folder “{{name}}” ({{n}})",
+    "srcFolderNone": "No folder connected",
+    "srcNoFolder": "Connect a folder in the file list on the left",
+    "reading": "Reading files: {{done}} of {{total}}…",
+    "srcSummary": "rows: {{rows}}, IES + LDT pairs: {{both}}",
+    "srcErrors": "files not read: {{n}}",
+    "askOnRun": "folder is asked on run (IES\\ and LDT\\ inside)",
+    "rebuild": "Rebuild the table from files (table edits are lost)",
+    "loadTable": "Load your table (.xlsx, .csv, ImportData template) — values replace file data",
+    "saveXlsx": "Save table as .xlsx",
+    "saveCsv": "Save table as .csv",
+    "file": "File",
+    "bothMark": "+ IES",
+    "loaded": "Loaded from {{name}}: rows matched — {{matched}}, added without file — {{added}}"
   },
   "user": {
     "title": "User",
@@ -712,5 +729,11 @@
     "toFolder": "Save to folder…",
     "toZip": "Save ZIP…",
     "clash": "File names clash — sources have the same CCT or lamp article. Fix the light sources table in the passport."
+  },
+  "iesDims": {
+    "label": "IES dimensions",
+    "housing": "housing",
+    "luminous": "opening",
+    "hint": "What to write in the IES dimension line: housing dimensions (MAYTONI rule) or luminous opening (as in LM-63). The choice is remembered."
   }
 }

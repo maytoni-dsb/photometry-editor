@@ -135,7 +135,8 @@
     "importNone": "die Tabelle hat keine Zeilen mit den Spalten Typ, Lichtstrom oder Farbtemperatur",
     "importError": "Quellen konnten nicht geladen werden: {{msg}}",
     "luminousTooBig": "Die leuchtende Fläche darf nicht größer als das Gehäuse sein",
-    "dupSources": "Quellen {{list}} würden gleiche Dateinamen erhalten — unterschiedliche Farbtemperaturen oder Lampenartikel („LED / <Artikel>“) angeben."
+    "dupSources": "Quellen {{list}} würden gleiche Dateinamen erhalten — unterschiedliche Farbtemperaturen oder Lampenartikel („LED / <Artikel>“) angeben.",
+    "manufacturerFixed": "Hersteller in allen Dateien ist MAYTONI GmbH"
   },
   "sym": {
     "none": "keine",
@@ -656,7 +657,7 @@
     "warnings": "Nur Warnungen",
     "errors": "Nur Fehler",
     "hint": "Zellen durch Ziehen auswählen (Umschalt — erweitern, Klick auf das Symbol links — ganze Zeile). Strg+C / Strg+V — kopieren und einfügen (auch aus Excel; ein Wert füllt die Auswahl), Entf — leeren. Doppelklick, Enter oder F2 — Zelle bearbeiten. Strg + Mausrad — horizontal blättern.",
-    "emptyStart": "Projektordner wählen oder neue Tabelle anlegen",
+    "emptyStart": "Dateien öffnen oder Ordner verbinden — die Tabelle wird daraus erstellt",
     "emptyNoTable": "Keine Tabelle gefunden: .xlsx-Datei wählen oder neue Tabelle anlegen",
     "detSource": "Quelle {{file}}",
     "detSym": "Symmetrie: {{sym}}",
@@ -664,7 +665,7 @@
     "detNorm": "Normierung: Lichtstrom aus der Tabelle (1000 lm × Φ)",
     "detOut": "Ausgabe: {{n}}",
     "needTable": "Keine Tabelle",
-    "needSources": "Kein Quellordner",
+    "needSources": "Keine Dateien: Dateien öffnen oder Ordner verbinden",
     "needFormat": "Format wählen: IES und / oder LDT",
     "summary": "Bereite Zeilen: {{ok}} · übersprungen: {{skip}} · Ausgabedateien: {{files}}",
     "runSelected": "Nur ausgewählte",
@@ -673,7 +674,7 @@
     "msg": {
       "noColumn": "Die Tabelle hat keine Spalte {{col}}",
       "noArticle": "Keine Artikelnummer",
-      "noSource": "Keine Datei mit diesem Artikel im Quellordner",
+      "noSource": "Keine Datei mit diesem Artikel unter den Quellen",
       "bothFormats": "IES und LDT vorhanden — LDT wird verwendet ({{file}})",
       "badSymmetry": "SymmetryIndicator muss 0…4 sein (jetzt „{{v}}“)",
       "badType": "TypeIndicator muss 0…3 sein (jetzt „{{v}}“)",
@@ -687,7 +688,23 @@
       "duplicate": "Artikel doppelt (Zeile {{row}})"
     },
     "paste": "In ausgewählte Zellen einfügen (Strg+V)",
-    "pasteDenied": "Der Browser hat den Zugriff auf die Zwischenablage verweigert — Strg+V drücken"
+    "pasteDenied": "Der Browser hat den Zugriff auf die Zwischenablage verweigert — Strg+V drücken",
+    "source": "Quellen",
+    "srcOpen": "Geöffnete Dateien ({{n}})",
+    "srcFolder": "Ordner „{{name}}“ ({{n}})",
+    "srcFolderNone": "Kein Ordner verbunden",
+    "srcNoFolder": "Ordner in der Dateiliste links verbinden",
+    "reading": "Dateien lesen: {{done}} von {{total}}…",
+    "srcSummary": "Zeilen: {{rows}}, davon Paare IES + LDT: {{both}}",
+    "srcErrors": "nicht gelesene Dateien: {{n}}",
+    "askOnRun": "Ordner wird beim Start abgefragt (darin IES\\ und LDT\\)",
+    "rebuild": "Tabelle neu aus Dateien erstellen (Änderungen gehen verloren)",
+    "loadTable": "Eigene Tabelle laden (.xlsx, .csv, Vorlage ImportData) — Werte ersetzen Dateidaten",
+    "saveXlsx": "Tabelle als .xlsx speichern",
+    "saveCsv": "Tabelle als .csv speichern",
+    "file": "Datei",
+    "bothMark": "+ IES",
+    "loaded": "Geladen aus {{name}}: zugeordnet — {{matched}}, ohne Datei hinzugefügt — {{added}}"
   },
   "user": {
     "title": "Benutzer",
@@ -712,5 +729,11 @@
     "toFolder": "In Ordner speichern…",
     "toZip": "ZIP speichern…",
     "clash": "Dateinamen kollidieren — Quellen haben gleiche CCT oder Lampenartikel. Tabelle der Lichtquellen im Pass korrigieren."
+  },
+  "iesDims": {
+    "label": "Maße in IES",
+    "housing": "Gehäuse",
+    "luminous": "Lichtaustritt",
+    "hint": "Was in die Maßzeile der IES geschrieben wird: Gehäusemaße (MAYTONI-Regel) oder Lichtaustrittsfläche (wie in LM-63). Die Auswahl wird gespeichert."
   }
 }

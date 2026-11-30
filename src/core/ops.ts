@@ -16,7 +16,7 @@
 import { foldC, fullPlanes, intensityC, norm360, peak, planeValue, storedPlanesFor, uniformStep } from './angles';
 import { computeFlux, gammaWeights } from './flux';
 import { issue, type Issue } from './issues';
-import { clonePhotometry, type Dimensions, type Photometry, type Symmetry } from './model';
+import { clonePhotometry, luminaireWatts, type Dimensions, type Photometry, type Symmetry } from './model';
 import { referenceFlux } from './summary';
 import { typeBToC } from './typeb';
 
@@ -622,7 +622,7 @@ export function sumBodies(components: SumComponent[]): OpResult {
   const lamp0 = { ...(first.lamps[0] ?? { count: 1, flux: null, type: '', cct: '', cri: '', watts: null }) };
   const fluxes = bodies.map((x) => x.b.lamps[0]?.flux);
   const sumFlux = fluxes.every((f) => f != null && f > 0) ? bodies.reduce((s, x) => s + (x.b.lamps[0]!.flux as number) * x.w, 0) : null;
-  const wattsOf = (x: Photometry) => x.inputWatts ?? x.lamps[0]?.watts ?? null;
+  const wattsOf = (x: Photometry) => luminaireWatts(x);
   const sumWatts = bodies.every((x) => wattsOf(x.b) != null) ? bodies.reduce((s, x) => s + (wattsOf(x.b) as number) * x.w, 0) : null;
   q.absolute = !allRelative;
   if (allRelative && sumFlux == null) q.absolute = true;

@@ -5,7 +5,7 @@
 
 import { peak } from './angles';
 import { computeFlux, type FluxResult } from './flux';
-import type { Photometry } from './model';
+import { luminaireWatts, type Photometry } from './model';
 import { typeBToC } from './typeb';
 
 /** Откуда взят поток, к которому приводятся кд/клм. */
@@ -48,7 +48,7 @@ export function summarize(p: Photometry): PhotometrySummary {
   const flux = computeFlux(asC);
   const ref = referenceFlux(p, flux.total);
   const pk = peak(asC);
-  const watts = p.inputWatts ?? p.lamps[0]?.watts ?? null;
+  const watts = luminaireWatts(p);
   const lampFlux = !p.absolute ? p.lamps[0]?.flux : null;
   return {
     asC,

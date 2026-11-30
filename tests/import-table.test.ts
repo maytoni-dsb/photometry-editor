@@ -23,7 +23,9 @@ describe('import table', () => {
   it('plans rows: sources, LDT priority, lists, duplicates', () => {
     const p = planTable(t, src);
     expect(p[0].source).toBe('TEST-A.ldt');
-    expect(p[0].status).toBe('warning'); // есть и IES, и LDT
+    expect(p[0].status).toBe('ok'); // есть и IES, и LDT — пометка (info), не предупреждение
+    expect(p[0].messages.some((m) => m.level === 'info' && m.code === 'bothFormats')).toBe(true);
+    expect(p[0].sourceFormats).toEqual(['LDT', 'IES']);
     expect(p[0].symmetry).toBe('axial');
     expect(p[0].outputs.map((o) => o.base)).toEqual(['TEST-A']);
     expect(p[1].status).toBe('ok');

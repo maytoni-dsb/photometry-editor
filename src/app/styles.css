@@ -1042,3 +1042,25 @@ p.warn { color: var(--warn, #b26a00); }
 .beamcell { display: inline-flex; align-items: center; gap: 5px; }
 .beamcell .bl { display: inline-block; width: 16px; border-top: 1.5px solid currentColor; }
 .beamcell .bl.d { border-top-style: dashed; margin-left: 8px; }
+
+/* --- v0.32: «По таблице» — таблица по файлам, окно шире */
+.modal.batch { width: min(1840px, calc(100vw - 32px)); }
+.tform { grid-template-columns: 110px auto minmax(0, 1fr) 132px 132px; }
+.tform .tspan3 { grid-column: 3 / -1; }
+.tform .tspan2 { grid-column: 2 / 4; }
+.tsrc { display: inline-flex; gap: 6px; }
+.tsrc button { height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink2); font: inherit; font-size: 13px; cursor: pointer; box-shadow: var(--sh-1); white-space: nowrap; }
+.tsrc button.on { background: var(--sel); border-color: var(--sel); color: var(--on-sel); }
+.tsrc button:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+.tgrid .tfile { position: sticky; left: 30px; z-index: 1; background: var(--card); min-width: 180px; max-width: 180px; color: var(--ink2); }
+.tgrid th.tfile { z-index: 3; background: var(--soft); }
+.tgrid .tart { left: 210px; }
+.tgrid tr.rsel td.tfile { background: var(--soft2, #f1efe8); }
+.tboth { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--soft); color: var(--ink3); font-size: 11px; }
+.ttools .ib.wide { width: auto; padding: 0 8px; display: inline-flex; gap: 4px; font-size: 12px; }
+.ttools .tname { margin-left: 8px; }
+.pe-fixed { display: flex; width: 100%; box-sizing: border-box; align-items: center; height: 30px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--soft); color: var(--ink2); cursor: default; }
+.iesdims { display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; }
+.iesdims-l { color: var(--ink3); }
+.iesdims .seg.small button { height: 28px; padding: 0 12px; font-size: 12.5px; }
+.iesdims .seg.small button:disabled { opacity: 0.45; cursor: default; }

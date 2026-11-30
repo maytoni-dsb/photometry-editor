@@ -4,7 +4,7 @@ export * from './model';
 export * from './issues';
 export * from './angles';
 export * from './flux';
-export { parseIES, writeIES, type WriteIesOptions } from './ies';
+export { parseIES, writeIES, type WriteIesOptions, type IesDims } from './ies';
 export { parseLDT, writeLDT, type WriteLdtOptions, type WriteLdtResult } from './ldt';
 export { typeBToC, intensityB, cgToHV } from './typeb';
 export { diffIntensity, type DiffResult } from './compare';

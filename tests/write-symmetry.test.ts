@@ -46,9 +46,16 @@ describe('запись симметрии и размеров', () => {
     const ies = houseIES(p, ctx);
     const geo = ies.split(/\r?\n/).find((s) => /^\s*\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+/.test(s) && !s.startsWith('['))!;
     const t = geo.trim().split(/\s+/).map(Number);
-    expect(t[7]).toBeCloseTo(1.15, 6); // width (вдоль C90)
-    expect(t[8]).toBeCloseTo(0.04, 6); // length (вдоль C0)
-    expect(parseIES(ies).photometry.luminous).toMatchObject({ length: 1150, width: 40 });
+    // v0.32: в IES — размеры корпуса (по умолчанию); при чтении — и в корпус, и в отверстие
+    expect(t[7]).toBeCloseTo(1.2, 6); // width (вдоль C90) = длина корпуса
+    expect(t[8]).toBeCloseTo(0.06, 6); // length (вдоль C0) = ширина корпуса
+    expect(t[9]).toBeCloseTo(0.05, 6);
+    const back = parseIES(ies).photometry;
+    expect(back.luminaire).toMatchObject({ length: 1200, width: 60, height: 50 });
+    expect(back.luminous).toMatchObject({ length: 1200, width: 60 });
+    // переключатель: световое отверстие, как в LM-63
+    const lum = parseIES(houseIES(p, ctx, { dims: 'luminous' })).photometry;
+    expect(lum.luminaire).toMatchObject({ length: 1150, width: 40 });
   });
 
   it('Ityp: 2 — длина ≥ 5 × ширины, 1 — осевая, 3 — прочие; таблица важнее; строка 11 — имя файла', () => {

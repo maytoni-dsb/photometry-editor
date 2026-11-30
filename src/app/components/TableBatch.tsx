@@ -1,6 +1,8 @@
 /**
- * Пакетная обработка «По таблице»: папка проекта (таблица ImportData + папка photometry), просмотр и правка
- * таблицы, проверка строк, запуск — файлы IES / LDT в папки рядом с photometry (или ZIP).
+ * Пакетная обработка «По таблице» (с v0.32): таблица строится сама по файлам — открытым или всем файлам
+ * подключённой папки (пара IES + LDT одного артикула — одна строка, берётся LDT); правка в окне, сохранение
+ * в .xlsx / .csv, загрузка своей таблицы по шаблону ImportData (строки — по артикулу, непустые ячейки заменяют
+ * значения из файлов); запуск — файлы IES / LDT в папки IES\\ и LDT\\ выбранной папки (или ZIP).
  * Логика строк — src/batch/import-table.ts.
  */
 import JSZip from 'jszip';
@@ -11,38 +13,35 @@ import { houseIES, houseLDT } from '../../batch/house';
 import { houseCtx } from '../user';
 import {
   applyRow,
+  cellsFromCsv,
   colIdx,
-  emptyTable,
-  indexSources,
+  groupIndex,
+  groupPhotometry,
+  groupSources,
+  mergeTable,
   pickSheet,
   planTable,
+  sourceKey,
   tableFromCells,
+  tableFromSources,
   tableToCells,
+  tableToCsv,
   type ImportTable,
   type RowMessage,
   type RowPlan,
+  type SourceFile,
+  type SourceGroup,
 } from '../../batch/import-table';
 import { readXlsx, writeXlsx } from '../../batch/xlsx-read';
-import type JSZipType from 'jszip';
-import {
-  canWriteFolders,
-  ensureWrite,
-  fileListSources,
-  pickOutputDir,
-  pickProject,
-  pickSourceDir,
-  pickTableFile,
-  scanFileList,
-  writeHandle,
-  writeInto,
-  type ProjectFile,
-  type ProjectScan,
-} from '../project-folder';
+import { canWriteFolders, ensureWrite, pickOutputDir, writeInto } from '../project-folder';
 import { safeFileName, saveFile } from '../save-file';
 import { load, save } from '../storage';
-import { Select } from './Select';
+import type { OpenFile } from '../doc';
+import type { BatchInputFile } from './BatchPanel';
+import { IesDimsToggle } from './IesDimsToggle';
 
 type Filter = 'all' | 'warning' | 'error';
+type SrcMode = 'open' | 'folder';
 interface Progress {
   done: number;
   total: number;
@@ -74,10 +73,10 @@ const ICONS = {
   delRow: 'M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3',
   undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   redo: 'm15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
-  newTable: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 11v6M9 14h6',
+  load: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 18v-7M9 14l3-3 3 3',
   save: 'M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 3v5h8V3M7 21v-7h10v7',
   paste: 'M9 4h6v3H9zM9 5.5H6a1 1 0 0 0-1 1V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6.5a1 1 0 0 0-1-1h-3M8.5 12h7M8.5 16h5',
-  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  refresh: 'M20 11a8 8 0 0 0-14.9-3.5M4 4v4h4M4 13a8 8 0 0 0 14.9 3.5M20 20v-4h-4',
 };
 const Ico = ({ d, size = 16 }: { d: string; size?: number }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -85,19 +84,32 @@ const Ico = ({ d, size = 16 }: { d: string; size?: number }) => (
   </svg>
 );
 
-export function TableBatch() {
+/** Открытый файл как источник: текущее состояние (с правками), формат — по расширению имени. */
+function openSource(f: OpenFile): SourceFile {
+  const m = /\.(ies|ldt)$/i.exec(f.name);
+  const fmt = (m?.[1].toLowerCase() as 'ies' | 'ldt' | undefined) ?? (f.parse.photometry.source.format === 'IES' ? 'ies' : 'ldt');
+  return { name: m ? f.name : `${f.name}.${fmt}`, fmt, photometry: f.parse.photometry };
+}
+
+interface Props {
+  openFiles: OpenFile[];
+  /** Подключённая папка: все её файлы IES / LDT. */
+  folder: { name: string; count: number; files: () => Promise<BatchInputFile[]> } | null;
+}
+
+export function TableBatch({ openFiles, folder }: Props) {
   const { t } = useTranslation();
-  const [project, setProject] = useState<ProjectScan | null>(null);
-  const [tableFile, setTableFile] = useState<ProjectFile | null>(null);
-  const [tableName, setTableName] = useState('');
+  const [mode, setMode] = useState<SrcMode>(folder ? 'folder' : 'open');
+  /** Файлы папки, разобранные один раз (ключ — имя папки и число файлов). */
+  const [folderGroups, setFolderGroups] = useState<{ sig: string; groups: Map<string, SourceGroup>; errors: number } | null>(null);
+  const [reading, setReading] = useState<{ done: number; total: number } | null>(null);
   const [table, setTable] = useState<ImportTable | null>(null);
-  const [base, setBase] = useState<{ zip: JSZipType; path: string; sheet: string } | null>(null);
+  const [tableName, setTableName] = useState('ImportData');
   const [past, setPast] = useState<ImportTable[]>([]);
   const [future, setFuture] = useState<ImportTable[]>([]);
   const [dirty, setDirty] = useState(false);
-  const [sources, setSources] = useState<{ name: string; files: ProjectFile[] } | null>(null);
+  const [builtFrom, setBuiltFrom] = useState('');
   const [outDir, setOutDir] = useState<FileSystemDirectoryHandle | null>(null);
-  const [outLabel, setOutLabel] = useState('');
   const [fmt, setFmt] = useState(() => load('tbl-formats', { ies: true, ldt: true }));
   /** Выделенный прямоугольник: строки таблицы r0 / r1 (по видимому порядку между ними), колонки — позиции в order. */
   const [range, setRange] = useState<{ r0: number; c0: number; r1: number; c1: number } | null>(null);
@@ -107,14 +119,17 @@ export function TableBatch() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const cancelRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const projInput = useRef<HTMLInputElement>(null);
-  const tableInput = useRef<HTMLInputElement>(null);
-  const srcInput = useRef<HTMLInputElement>(null);
+  const loadInput = useRef<HTMLInputElement>(null);
   const fsa = canWriteFolders();
 
   useEffect(() => save('tbl-formats', fmt), [fmt]);
+  // папку отключили — источник «открытые файлы»
+  useEffect(() => {
+    if (!folder && mode === 'folder') setMode('open');
+  }, [folder, mode]);
 
   // Ctrl + колесо — прокрутка таблицы по горизонтали (вместо масштаба страницы)
   useEffect(() => {
@@ -129,87 +144,87 @@ export function TableBatch() {
     return () => el.removeEventListener('wheel', onWheel);
   }, [table != null]);
 
-  // ——— таблица
-  const loadTable = async (f: ProjectFile | null) => {
-    setTableFile(f);
+  // ——— источники: открытые файлы (текущее состояние) или все файлы папки (читаются один раз)
+  const openGroups = useMemo(() => groupSources(openFiles.map(openSource)), [openFiles]);
+  const folderSig = folder ? `${folder.name}|${folder.count}` : '';
+  const readFolder = async () => {
+    if (!folder) return;
+    setReading({ done: 0, total: folder.count });
+    const files = await folder.files();
+    const src: SourceFile[] = [];
+    let errors = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const fm = /\.(ies|ldt)$/i.exec(f.name)?.[1].toLowerCase() as 'ies' | 'ldt' | undefined;
+      if (!fm) continue;
+      try {
+        src.push({ name: f.name, fmt: fm, photometry: parseFile(new Uint8Array(await f.file.arrayBuffer()), f.name).photometry });
+      } catch {
+        errors++;
+      }
+      if (i % 25 === 0) {
+        setReading({ done: i, total: files.length });
+        await tick();
+      }
+    }
+    setReading(null);
+    setFolderGroups({ sig: folderSig, groups: groupSources(src), errors });
+  };
+  useEffect(() => {
+    if (mode === 'folder' && folder && folderGroups?.sig !== folderSig && !reading) void readFolder();
+  }, [mode, folderSig]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const groups: Map<string, SourceGroup> | null = mode === 'open' ? openGroups : folderGroups?.sig === folderSig ? folderGroups.groups : null;
+  const groupsSig = groups ? `${mode}|${[...groups.keys()].join('|')}` : '';
+
+  /** Построить таблицу заново по файлам (правки таблицы пропадают). */
+  const rebuild = () => {
+    if (!groups) return;
+    if (table) setPast((p) => [...p.slice(-99), table]);
+    setFuture([]);
+    setTable(tableFromSources(groups));
+    setBuiltFrom(groupsSig);
+    setDirty(false);
+    setRange(null);
     setResult(null);
-    if (!f) {
-      setTable(null);
-      setBase(null);
-      setTableName('');
-      return;
-    }
-    try {
-      const { sheets, zip } = await readXlsx(await f.read());
-      const sh = pickSheet(sheets);
-      if (!sh) throw new Error(t('tbl.noSheet'));
-      setTable(tableFromCells(sh.rows));
-      setBase({ zip, path: sh.path, sheet: sh.name });
-      setTableName(f.name);
-      setPast([]);
-      setFuture([]);
-      setDirty(false);
-      setRange(null);
-      setErr(null);
-    } catch (e) {
-      setTable(null);
-      setBase(null);
-      setTableName(f.name);
-      setErr(t('tbl.readError', { name: f.name, msg: (e as Error).message }));
-    }
   };
+  // новый набор файлов — таблица строится сама, если её ещё не правили
+  useEffect(() => {
+    if (groups && groupsSig !== builtFrom && (!dirty || !table)) rebuild();
+  }, [groupsSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const applyScan = async (scan: ProjectScan) => {
-    setProject(scan);
-    setSources(scan.sources);
-    setOutDir(scan.dir ?? null);
-    setOutLabel(scan.dir ? t('tbl.nextTo', { name: scan.sources?.name ?? 'photometry' }) : t('tbl.toZip'));
-    await loadTable(scan.tables[0] ?? null);
-  };
-
-  const openProject = async () => {
-    setErr(null);
-    if (!fsa) {
-      projInput.current?.click();
-      return;
-    }
-    try {
-      const scan = await pickProject();
-      if (scan) await applyScan(scan);
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
-
-  const otherTable = async () => {
-    if (!fsa) {
-      tableInput.current?.click();
-      return;
-    }
-    const f = await pickTableFile();
-    if (f) await loadTable(f);
-  };
-  const otherSources = async () => {
-    if (!fsa) {
-      srcInput.current?.click();
-      return;
-    }
-    const s = await pickSourceDir();
-    if (s) setSources(s);
-  };
   const otherOutput = async () => {
     if (!fsa) return;
     const d = await pickOutputDir();
-    if (d) {
-      setOutDir(d);
-      setOutLabel(t('tbl.inFolder', { name: d.name }));
+    if (d) setOutDir(d);
+  };
+
+  // ——— своя таблица (.xlsx / .csv по шаблону ImportData): строки — по артикулу
+  const loadOwn = async (f: File) => {
+    setErr(null);
+    try {
+      let cells: string[][];
+      if (/\.csv$/i.test(f.name)) cells = cellsFromCsv(await f.text());
+      else {
+        const { sheets } = await readXlsx(new Uint8Array(await f.arrayBuffer()));
+        const sh = pickSheet(sheets);
+        if (!sh) throw new Error(t('tbl.noSheet'));
+        cells = sh.rows;
+      }
+      const loaded = tableFromCells(cells);
+      const base = table ?? { columns: loaded.columns, rows: [], files: [] };
+      const m = mergeTable(base, loaded);
+      commit(m.table);
+      setTableName(f.name.replace(/\.(xlsx|csv)$/i, ''));
+      setNote(t('tbl.loaded', { name: f.name, matched: m.matched, added: m.added }));
+    } catch (e) {
+      setErr(t('tbl.readError', { name: f.name, msg: (e as Error).message }));
     }
   };
 
   // ——— правка с отменой
   const commit = (next: ImportTable) => {
-    if (!table) return;
-    setPast((p) => [...p.slice(-99), table]);
+    if (table) setPast((p) => [...p.slice(-99), table]);
     setFuture([]);
     setTable(next);
     setDirty(true);
@@ -238,43 +253,30 @@ export function TableBatch() {
     const at = focus != null ? focus + 1 : table.rows.length;
     const rows = [...table.rows];
     rows.splice(at, 0, table.columns.map(() => ''));
-    commit({ ...table, rows });
+    const files = [...(table.files ?? table.rows.map(() => ''))];
+    files.splice(at, 0, '');
+    commit({ ...table, rows, files });
     setRange({ r0: at, c0: 0, r1: at, c1: Math.max(0, order.length - 1) });
   };
   const delRows = () => {
     if (!table) return;
     const kill = sel.size ? sel : focus != null ? new Set([focus]) : new Set<number>();
     if (!kill.size) return;
-    commit({ ...table, rows: table.rows.filter((_, i) => !kill.has(i)) });
+    commit({ ...table, rows: table.rows.filter((_, i) => !kill.has(i)), files: table.files?.filter((_, i) => !kill.has(i)) });
     setRange(null);
   };
-  const newTable = () => {
-    const nt = emptyTable();
-    nt.rows = [nt.columns.map(() => '')];
-    if (table) setPast((p) => [...p, table]);
-    setFuture([]);
-    setTable(nt);
-    setBase(null);
-    setTableFile(null);
-    setTableName('ImportData.xlsx');
-    setDirty(true);
-    setRange({ r0: 0, c0: 0, r1: 0, c1: 0 });
-  };
-  const saveTable = async () => {
+  /** Сохранить таблицу (.xlsx или .csv) — без служебной колонки файла, как шаблон ImportData. */
+  const saveTable = async (kind: 'xlsx' | 'csv') => {
     if (!table) return;
     try {
-      const bytes = await writeXlsx(tableToCells(table), { sheetName: base?.sheet ?? 'ImportData', base: base ? { zip: base.zip, path: base.path } : undefined });
-      if (tableFile?.handle && (await writeHandle(tableFile.handle, bytes))) {
-        setDirty(false);
-        return;
-      }
-      const r = await saveFile(tableName || 'ImportData.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx', () => bytes);
+      const name = `${safeFileName(tableName || 'ImportData')}.${kind}`;
+      const r =
+        kind === 'xlsx'
+          ? await saveFile(name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx', () => writeXlsx(tableToCells(table), { sheetName: 'ImportData' }))
+          : await saveFile(name, 'text/csv', 'csv', () => tableToCsv(table));
       if (r) {
         setDirty(false);
-        if (typeof r === 'object') {
-          setTableName(r.name);
-          setTableFile({ name: r.name, handle: r.handle, read: async () => new Uint8Array(await (await r.handle.getFile()).arrayBuffer()) });
-        }
+        if (typeof r === 'object') setTableName(r.name.replace(/\.(xlsx|csv)$/i, ''));
       }
     } catch (e) {
       setErr(t('tbl.saveError', { msg: (e as Error).message }));
@@ -302,7 +304,7 @@ export function TableBatch() {
   });
 
   // ——— проверка строк
-  const srcIndex = useMemo(() => indexSources((sources?.files ?? []).map((f) => f.name)), [sources]);
+  const srcIndex = useMemo(() => (groups ? groupIndex(groups) : new Map()), [groups]);
   const plans = useMemo(() => (table ? planTable(table, srcIndex) : []), [table, srcIndex]);
   const counts = useMemo(() => {
     const c = { all: 0, ok: 0, warning: 0, error: 0, outputs: 0 };
@@ -352,6 +354,7 @@ export function TableBatch() {
     const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
     const m = lines.map((l) => l.split('\t').map((x) => x.trim()));
     const rows = table.rows.map((r) => [...r]);
+    const files = [...(table.files ?? table.rows.map(() => ''))];
     const vis = [...visRows];
     if (m.length === 1 && m[0].length === 1) {
       for (const r of selRows) for (let ci = cMin; ci <= cMax; ci++) rows[r][order[ci]] = m[0][0];
@@ -362,6 +365,7 @@ export function TableBatch() {
         if (r == null) {
           if (filter !== 'all') break;
           rows.push(table.columns.map(() => ''));
+          files.push('');
           r = rows.length - 1;
           vis.push(r);
         }
@@ -374,7 +378,7 @@ export function TableBatch() {
       const last = vis[Math.min(vis.length - 1, start + m.length - 1)];
       setRange({ r0: vis[start], c0: cMin, r1: last, c1: Math.min(order.length - 1, cMin + Math.max(...m.map((x) => x.length)) - 1) });
     }
-    commit({ ...table, rows });
+    commit({ ...table, rows, files });
   };
   const copyText = () =>
     table && range ? selRows.map((r) => order.slice(cMin, cMax + 1).map((c) => table.rows[r][c] ?? '').join('\t')).join('\n') : '';
@@ -440,20 +444,28 @@ export function TableBatch() {
 
   // ——— запуск
   const run = async (onlySel: boolean) => {
-    if (!table || !sources) return;
+    if (!table || !groups) return;
     const targets = plans.filter((p) => (p.status === 'ok' || p.status === 'warning') && (!onlySel || sel.has(p.row)));
     if (!targets.length || !nFmt) return;
     setErr(null);
     setResult(null);
-    if (outDir && !(await ensureWrite(outDir))) {
+    // папка результата: выбранная; не выбрана — спросить; браузер без записи в папки — ZIP
+    let dir = outDir;
+    if (!dir && fsa) {
+      dir = await pickOutputDir();
+      if (!dir) return;
+      setOutDir(dir);
+    }
+    if (dir && !(await ensureWrite(dir))) {
       setErr(t('tbl.noWrite'));
       return;
     }
-    const zip = outDir ? null : new JSZip();
+    const zip = dir ? null : new JSZip();
     const errors: Result['errors'] = [];
     let written = 0;
     cancelRef.current = false;
-    const byName = new Map(sources.files.map((f) => [f.name, f]));
+    // открытые файлы — их текущее состояние на момент запуска
+    const live = mode === 'open' ? groupSources(openFiles.map(openSource)) : groups;
     const ctx = houseCtx();
     const total = targets.length;
     setProgress({ done: 0, total, current: '' });
@@ -462,25 +474,19 @@ export function TableBatch() {
       const pl = targets[i];
       setProgress({ done: i, total, current: pl.article });
       await tick();
-      const f = pl.source ? byName.get(pl.source) : undefined;
-      if (!f) {
+      const key = table.files?.[pl.row] || pl.article.toLowerCase();
+      const src = groupPhotometry(live.get(key) ?? live.get(sourceKey(pl.source ?? '')));
+      if (!src) {
         errors.push({ file: pl.article, msg: t('tbl.msg.noSource') });
-        continue;
-      }
-      let p0;
-      try {
-        p0 = parseFile(await f.read(), f.name).photometry;
-      } catch (e) {
-        errors.push({ file: f.name, msg: t('tbl.readError', { name: f.name, msg: (e as Error).message }) });
         continue;
       }
       for (const o of pl.outputs) {
         try {
-          const { photometry: q, ityp } = applyRow(p0, table, pl.row, o.set);
+          const { photometry: q, ityp } = applyRow(src.photometry, table, pl.row, o.set);
           const name = safeFileName(o.base);
           const put = async (sub: 'IES' | 'LDT', file: string, text: string) => {
             if (zip) zip.file(`${sub}/${file}`, text);
-            else await writeInto(outDir!, sub, file, text);
+            else await writeInto(dir!, sub, file, text);
             written++;
           };
           if (fmt.ies) await put('IES', `${name}.ies`, houseIES(q, ctx));
@@ -492,7 +498,7 @@ export function TableBatch() {
     }
     const cancelled = cancelRef.current;
     setProgress(null);
-    const res: Result = { written, rows: targets.length, errors, where: outDir ? outLabel : t('tbl.toZip') };
+    const res: Result = { written, rows: targets.length, errors, where: dir ? t('tbl.inFolder', { name: dir.name }) : t('tbl.toZip') };
     if (zip && written) res.zip = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
     setResult(res);
     if (cancelled) setErr(t('batch.cancelled'));
@@ -510,45 +516,40 @@ export function TableBatch() {
     <>
       <div className="modal-body tbl-body">
         <div className="tform">
-          <span className="tlbl">{t('tbl.project')}</span>
-          <span className="tpath" title={project?.name}>{project?.name || <span className="muted">{t('tbl.projectHint')}</span>}</span>
-          <button className="btn tbtn" onClick={() => void openProject()} disabled={running}>
-            <Ico d={ICONS.folder} size={15} />
-            {t('tbl.choose')}
-          </button>
-          <span />
-
-          <span className="tlbl">{t('tbl.table')}</span>
-          {project && project.tables.length > 1 ? (
-            <Select value={tableFile?.name ?? ''} onChange={(e) => void loadTable(project.tables.find((x) => x.name === e.target.value) ?? null)} className="tpath tsel" aria-label={t('tbl.table')}>
-              {project.tables.map((x) => <option key={x.name} value={x.name}>{x.name}</option>)}
-            </Select>
-          ) : (
-            <span className={`tpath${project && !tableName ? ' bad' : ''}`}>{tableName ? `${tableName}${dirty ? ' •' : ''}` : project ? t('tbl.noTable') : ''}</span>
-          )}
-          <button className="btn tbtn" onClick={() => void otherTable()} disabled={running}>{t('tbl.other')}</button>
-          {table ? chip(true, t('tbl.rows', { n: counts.all })) : chip(project ? false : null, t('tbl.notFound'))}
-
-          <span className="tlbl">{t('tbl.sources')}</span>
-          <span className={`tpath${project && !sources ? ' bad' : ''}`}>{sources ? `${sources.name}${'\\'}` : project ? t('tbl.noSources') : ''}</span>
-          <button className="btn tbtn" onClick={() => void otherSources()} disabled={running}>{t('tbl.other')}</button>
-          {sources ? chip(sources.files.length > 0, t('tbl.files', { n: sources.files.length })) : chip(project ? false : null, t('tbl.notFound'))}
+          <span className="tlbl">{t('tbl.source')}</span>
+          <span className="tsrc" role="group" aria-label={t('tbl.source')}>
+            <button className={mode === 'open' ? 'on' : ''} aria-pressed={mode === 'open'} disabled={running} onClick={() => setMode('open')}>
+              {t('tbl.srcOpen', { n: openFiles.length })}
+            </button>
+            <button className={mode === 'folder' ? 'on' : ''} aria-pressed={mode === 'folder'} disabled={running || !folder} title={folder ? '' : t('tbl.srcNoFolder')} onClick={() => setMode('folder')}>
+              {folder ? t('tbl.srcFolder', { name: folder.name, n: folder.count }) : t('tbl.srcFolderNone')}
+            </button>
+          </span>
+          <span className="tpath muted tspan3">
+            {reading
+              ? t('tbl.reading', { done: reading.done, total: reading.total })
+              : groups
+                ? t('tbl.srcSummary', { rows: groups.size, both: [...groups.values()].filter((g) => g.ies && g.ldt).length }) +
+                  (mode === 'folder' && folderGroups?.errors ? ` · ${t('tbl.srcErrors', { n: folderGroups.errors })}` : '')
+                : ''}
+          </span>
 
           <span className="tlbl">{t('tbl.result')}</span>
-          <span className="tpath muted">{outLabel || (fsa ? '' : t('tbl.toZip'))}</span>
+          <span className="tpath muted tspan2">{outDir ? t('tbl.inFolder', { name: outDir.name }) : fsa ? t('tbl.askOnRun') : t('tbl.toZip')}</span>
           <button className="btn tbtn" onClick={() => void otherOutput()} disabled={running || !fsa} title={fsa ? '' : t('tbl.zipOnly')}>{t('tbl.change')}</button>
           <span className="ttoggles" role="group" aria-label={t('tbl.formats')}>
             {(['ies', 'ldt'] as const).map((k) => (
               <button key={k} className={fmt[k] ? 'on' : ''} aria-pressed={fmt[k]} onClick={() => setFmt({ ...fmt, [k]: !fmt[k] })}>{k.toUpperCase()}</button>
             ))}
           </span>
+          <span />
+          <span className="tspan2"><IesDimsToggle disabled={!fmt.ies || running} /></span>
         </div>
 
-        <input ref={(el) => { projInput.current = el; if (el) el.setAttribute('webkitdirectory', ''); }} type="file" multiple hidden onChange={(e) => { const l = [...(e.target.files ?? [])]; e.target.value = ''; if (l.length) void applyScan(scanFileList(l)); }} />
-        <input ref={tableInput} type="file" accept=".xlsx" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadTable({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) }); }} />
-        <input ref={(el) => { srcInput.current = el; if (el) el.setAttribute('webkitdirectory', ''); }} type="file" multiple hidden onChange={(e) => { const l = [...(e.target.files ?? [])]; e.target.value = ''; if (l.length) setSources(fileListSources(l)); }} />
+        <input ref={loadInput} type="file" accept=".xlsx,.csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadOwn(f); }} />
 
         {err && <p className="error small">{err}</p>}
+        {note && !err && <p className="muted small">{note}</p>}
 
         <div className="ttools">
           <button className="ib" title={t('tbl.addRow')} aria-label={t('tbl.addRow')} disabled={!table || running} onClick={addRow}><Ico d={ICONS.addRow} /></button>
@@ -559,8 +560,11 @@ export function TableBatch() {
           <span className="tsep" />
           <button className="ib" title={t('tbl.paste')} aria-label={t('tbl.paste')} disabled={!table || !range || running} onClick={() => void pasteButton()}><Ico d={ICONS.paste} /></button>
           <span className="tsep" />
-          <button className="ib" title={t('tbl.newTable')} aria-label={t('tbl.newTable')} disabled={running} onClick={newTable}><Ico d={ICONS.newTable} /></button>
-          <button className="ib" title={t('tbl.saveTable')} aria-label={t('tbl.saveTable')} disabled={!table || running} onClick={() => void saveTable()}><Ico d={ICONS.save} /></button>
+          <button className="ib" title={t('tbl.rebuild')} aria-label={t('tbl.rebuild')} disabled={!groups || running} onClick={rebuild}><Ico d={ICONS.refresh} /></button>
+          <button className="ib" title={t('tbl.loadTable')} aria-label={t('tbl.loadTable')} disabled={running} onClick={() => loadInput.current?.click()}><Ico d={ICONS.load} /></button>
+          <button className="ib wide" title={t('tbl.saveXlsx')} aria-label={t('tbl.saveXlsx')} disabled={!table || running} onClick={() => void saveTable('xlsx')}><Ico d={ICONS.save} /><span>xlsx</span></button>
+          <button className="ib wide" title={t('tbl.saveCsv')} aria-label={t('tbl.saveCsv')} disabled={!table || running} onClick={() => void saveTable('csv')}><Ico d={ICONS.save} /><span>csv</span></button>
+          {table && <span className="small muted tname">{tableName}{dirty ? ' •' : ''}</span>}
           <span className="grow" />
           {table && (
             <span className="tfilters" role="group">
@@ -583,6 +587,7 @@ export function TableBatch() {
               <thead>
                 <tr>
                   <th className="tst" />
+                  <th className="tfile">{t('tbl.file')}</th>
                   {order.map((c) => (
                     <th key={c} className={c === artCol ? 'tart' : ''}>{table.columns[c]}</th>
                   ))}
@@ -612,6 +617,16 @@ export function TableBatch() {
                         onMouseEnter={() => dragRef.current && range && setRange({ ...range, r1: r, c0: 0, c1: order.length - 1 })}
                       >
                         <StatusIcon s={pl.status} />
+                      </td>
+                      <td className="tfile" title={pl.messages.filter((m) => m.level === 'info').map(msgText).join('\n') || pl.source}>
+                        {pl.sourceFormats.length ? (
+                          <>
+                            {pl.source}
+                            {pl.sourceFormats.length > 1 && <span className="tboth">{t('tbl.bothMark')}</span>}
+                          </>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
                       </td>
                       {order.map((c) => {
                         const name = table.columns[c].toLowerCase();
@@ -672,7 +687,7 @@ export function TableBatch() {
               </tbody>
             </table>
           ) : (
-            <div className="tempty muted">{project ? t('tbl.emptyNoTable') : t('tbl.emptyStart')}</div>
+            <div className="tempty muted">{reading ? t('tbl.reading', { done: reading.done, total: reading.total }) : t('tbl.emptyStart')}</div>
           )}
         </div>
         {table && <p className="muted small thint">{t('tbl.hint')}</p>}
@@ -718,7 +733,7 @@ export function TableBatch() {
               </details>
             )}
             <div className="row">
-              {result.zip && <button className="gsbtn" onClick={() => void saveFile(`${safeFileName(project?.name || 'photometry')}.zip`, 'application/zip', 'zip', () => result.zip!)}>{t('batch.saveZip')}</button>}
+              {result.zip && <button className="gsbtn" onClick={() => void saveFile(`${safeFileName(tableName || 'photometry')}.zip`, 'application/zip', 'zip', () => result.zip!)}>{t('batch.saveZip')}</button>}
               <button className="link small" onClick={() => setResult(null)}>{t('batch.again')}</button>
             </div>
           </div>
@@ -727,14 +742,14 @@ export function TableBatch() {
             <span className="small muted">
               {!table
                 ? t('tbl.needTable')
-                : !sources
+                : !groups
                   ? t('tbl.needSources')
                   : !nFmt
                     ? t('tbl.needFormat')
                     : t('tbl.summary', { ok: counts.ok + counts.warning, skip: counts.error, files: counts.outputs * nFmt })}
             </span>
-            <button className="btn tbtn" disabled={!table || !sources || !nFmt || !selReady} onClick={() => void run(true)}>{t('tbl.runSelected')}</button>
-            <button className="gsbtn" disabled={!table || !sources || !nFmt || counts.ok + counts.warning === 0} onClick={() => void run(false)}>{t('tbl.run')}</button>
+            <button className="btn tbtn" disabled={!table || !groups || !nFmt || !selReady} onClick={() => void run(true)}>{t('tbl.runSelected')}</button>
+            <button className="gsbtn" disabled={!table || !groups || !nFmt || counts.ok + counts.warning === 0} onClick={() => void run(false)}>{t('tbl.run')}</button>
           </div>
         )}
       </footer>

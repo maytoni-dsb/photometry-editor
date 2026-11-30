@@ -4,6 +4,7 @@
  * фамилий; выбор запоминается в браузере.
  */
 import type { HouseContext } from '../batch/house';
+import type { IesDims } from '../core/index';
 import { load, save } from './storage';
 
 let current = load('user', '');
@@ -14,7 +15,11 @@ export function setUser(name: string): void {
   save('user', current);
 }
 
-export const houseCtx = (): HouseContext => ({ user: current, version: __APP_VERSION__ });
+/** Размеры в IES: корпус или световое отверстие (переключатель в «Сохранить как» и в пакете; запоминается). */
+export const getIesDims = (): IesDims => load<IesDims>('ies-dims', 'housing');
+export const setIesDims = (d: IesDims) => save('ies-dims', d);
+
+export const houseCtx = (): HouseContext => ({ user: current, version: __APP_VERSION__, iesDims: getIesDims() });
 
 /** Имена из public/users.txt. */
 export async function fetchUsers(): Promise<string[]> {

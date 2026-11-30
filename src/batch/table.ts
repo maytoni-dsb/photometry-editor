@@ -5,7 +5,7 @@
  */
 
 import JSZip from 'jszip';
-import { beamAngles, formatIssue, summarize, type Issue, type Lang, type Photometry } from '../core/index';
+import { beamAngles, formatIssue, luminaireWatts, summarize, type Issue, type Lang, type Photometry } from '../core/index';
 
 export interface SummaryRow {
   /** Имя выходного файла (без расширения). */
@@ -59,7 +59,7 @@ export function summaryRow(p: Photometry, file: string, source: string, issues: 
     grid: `${p.hAngles.length}×${p.vAngles.length}`,
     flux: r(s.flux.total, 1),
     lampFlux: !p.absolute && lamp?.flux ? r(lamp.flux, 1) : null,
-    watts: p.inputWatts ?? lamp?.watts ?? null,
+    watts: luminaireWatts(p),
     efficacy: s.efficacy == null ? null : r(s.efficacy, 1),
     peakCd: r(s.peak.value, 1),
     peakCdklm: r((s.peak.value * 1000) / s.referenceFlux, 1),

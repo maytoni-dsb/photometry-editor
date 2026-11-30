@@ -17,6 +17,7 @@ import { saveFile } from '../save-file';
 import { load, save } from '../storage';
 import { RecipeEditor } from './RecipeEditor';
 import { TableBatch } from './TableBatch';
+import { IesDimsToggle } from './IesDimsToggle';
 
 /** С чего открыть окно (пункты меню). */
 export type BatchPreset = 'all' | 'convert' | 'variants' | 'charts' | 'summary';
@@ -251,7 +252,7 @@ export function BatchPanel({ open, preset, onClose, incoming, openFiles, folder,
           <button className="link" onClick={onClose} aria-label={t('style.close')}>×</button>
         </header>
 
-        {mode === 'table' ? <TableBatch /> : (<>
+        {mode === 'table' ? <TableBatch openFiles={openFiles} folder={folder} /> : (<>
         <div className="modal-body batch-body">
           {/* 1. Файлы */}
           <section className="bsec" ref={(el) => { sections.current.files = el; }}>
@@ -331,6 +332,8 @@ export function BatchPanel({ open, preset, onClose, incoming, openFiles, folder,
                 <option value="source">{t('batch.naming_source')}</option>
                 <option value="article">{t('batch.naming_article')}</option>
               </Select>
+              <label />
+              <IesDimsToggle disabled={opts.files === 'none' || opts.files === 'ldt'} />
             </div>
             <p className="muted small">{t('batch.namingNote')}</p>
             </>)}

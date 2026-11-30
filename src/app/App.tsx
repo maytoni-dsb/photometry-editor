@@ -600,10 +600,6 @@ export default function App() {
         { label: t('menu.normalize1000'), disabled: !active, onClick: () => quickOp({ op: 'normalize', mode: 'cdklm' }) },
         'sep',
         { label: t('menu.batchOpen'), shortcut: `${mod}B`, onClick: () => openBatch('all') },
-        { label: t('menu.batchConvert'), onClick: () => openBatch('convert') },
-        { label: t('menu.batchVariants'), onClick: () => openBatch('variants') },
-        { label: t('menu.batchCharts'), onClick: () => openBatch('charts') },
-        { label: t('menu.batchSummary'), onClick: () => openBatch('summary') },
       ],
     },
     {
