@@ -5,7 +5,7 @@
  */
 
 import JSZip from 'jszip';
-import { beamAngles, formatIssue, luminaireWatts, summarize, type Issue, type Lang, type Photometry } from '../core/index';
+import { beamAngles, cieClass, cieFluxCode, formatIssue, luminaireWatts, summarize, ugrRef, type CieClass, type Issue, type Lang, type Photometry } from '../core/index';
 
 export interface SummaryRow {
   /** Имя выходного файла (без расширения). */
@@ -32,6 +32,13 @@ export interface SummaryRow {
   field90: number | null;
   lor: number | null;
   dlor: number;
+  /** Класс по CIE (код; подпись — по языку таблицы). */
+  cieClass: CieClass;
+  /** CIE flux code «N1 N2 N3 N4 N5». */
+  fluxCode: string;
+  /** UGR 4H × 8H, 70/50/20, поперёк / вдоль (CIE 190, S = 0,25H). */
+  ugrCross: number | null;
+  ugrEnd: number | null;
   cct: string;
   cri: string;
   lamp: string;
@@ -47,6 +54,7 @@ export function summaryRow(p: Photometry, file: string, source: string, issues: 
   const ba = beamAngles(s.asC);
   const lamp = p.lamps[0];
   const axial = ba.length === 1;
+  const ugr = ugrRef(s.asC);
   return {
     file,
     source,
@@ -70,6 +78,10 @@ export function summaryRow(p: Photometry, file: string, source: string, issues: 
     field90: axial ? ba[0].field : ba[1].field,
     lor: s.lor == null ? null : r(s.lor, 1),
     dlor: r(s.dlor, 1),
+    cieClass: cieClass(s.dlor),
+    fluxCode: cieFluxCode(s.asC)?.text ?? '',
+    ugrCross: typeof ugr === 'string' || ugr.crosswise == null ? null : r(ugr.crosswise, 1),
+    ugrEnd: typeof ugr === 'string' || ugr.endwise == null ? null : r(ugr.endwise, 1),
     cct: lamp?.cct ?? '',
     cri: lamp?.cri ?? '',
     lamp: lamp?.type ?? '',
@@ -104,6 +116,10 @@ const COLS: Col[] = [
   { key: 'field90', num: 1, width: 10 },
   { key: 'lor', num: 1, width: 8 },
   { key: 'dlor', num: 1, width: 8 },
+  { key: 'cieClass', width: 16 },
+  { key: 'fluxCode', width: 16 },
+  { key: 'ugrCross', num: 1, width: 9 },
+  { key: 'ugrEnd', num: 1, width: 9 },
   { key: 'cct', width: 8 },
   { key: 'cri', width: 6 },
   { key: 'lamp', width: 16 },
@@ -120,22 +136,28 @@ const LABELS: Record<Lang, Labels> = {
     type: 'Тип', symmetry: 'Симметрия', grid: 'Сетка C×γ', flux: 'Поток светильника, лм', lampFlux: 'Поток ламп, лм',
     watts: 'Мощность, Вт', efficacy: 'Светоотдача, лм/Вт', peakCd: 'Iмакс, кд', peakCdklm: 'Iмакс, кд/клм', peakDir: 'Направление Iмакс',
     beam0: 'Угол луча C0–C180, °', beam90: 'Угол луча C90–C270, °', field0: 'Угол поля C0–C180, °', field90: 'Угол поля C90–C270, °',
-    lor: 'КПД, %', dlor: 'Доля вниз, %', cct: 'ЦТ', cri: 'CRI', lamp: 'Лампа', errors: 'Ошибки', warnings: 'Предупр.', issues: 'Замечания',
+    lor: 'КПД, %', dlor: 'Доля вниз, %', cieClass: 'Класс CIE', fluxCode: 'CIE flux code', ugrCross: 'UGR 4H×8H поперёк', ugrEnd: 'UGR 4H×8H вдоль', cct: 'ЦТ', cri: 'CRI', lamp: 'Лампа', errors: 'Ошибки', warnings: 'Предупр.', issues: 'Замечания',
   },
   en: {
     file: 'File', source: 'Source file', format: 'Format', article: 'Article', name: 'Name', manufacturer: 'Manufacturer',
     type: 'Type', symmetry: 'Symmetry', grid: 'Grid C×γ', flux: 'Luminaire flux, lm', lampFlux: 'Lamp flux, lm',
     watts: 'Power, W', efficacy: 'Efficacy, lm/W', peakCd: 'Imax, cd', peakCdklm: 'Imax, cd/klm', peakDir: 'Imax direction',
     beam0: 'Beam angle C0–C180, °', beam90: 'Beam angle C90–C270, °', field0: 'Field angle C0–C180, °', field90: 'Field angle C90–C270, °',
-    lor: 'LOR, %', dlor: 'Downward, %', cct: 'CCT', cri: 'CRI', lamp: 'Lamp', errors: 'Errors', warnings: 'Warnings', issues: 'Issues',
+    lor: 'LOR, %', dlor: 'Downward, %', cieClass: 'CIE class', fluxCode: 'CIE flux code', ugrCross: 'UGR 4H×8H crosswise', ugrEnd: 'UGR 4H×8H endwise', cct: 'CCT', cri: 'CRI', lamp: 'Lamp', errors: 'Errors', warnings: 'Warnings', issues: 'Issues',
   },
   de: {
     file: 'Datei', source: 'Ausgangsdatei', format: 'Format', article: 'Artikel', name: 'Bezeichnung', manufacturer: 'Hersteller',
     type: 'Typ', symmetry: 'Symmetrie', grid: 'Raster C×γ', flux: 'Leuchtenlichtstrom, lm', lampFlux: 'Lampenlichtstrom, lm',
     watts: 'Leistung, W', efficacy: 'Lichtausbeute, lm/W', peakCd: 'Imax, cd', peakCdklm: 'Imax, cd/klm', peakDir: 'Richtung Imax',
     beam0: 'Halbwertswinkel C0–C180, °', beam90: 'Halbwertswinkel C90–C270, °', field0: 'Feldwinkel C0–C180, °', field90: 'Feldwinkel C90–C270, °',
-    lor: 'LOR, %', dlor: 'Anteil nach unten, %', cct: 'Farbtemp.', cri: 'CRI', lamp: 'Lampe', errors: 'Fehler', warnings: 'Warnungen', issues: 'Hinweise',
+    lor: 'LOR, %', dlor: 'Anteil nach unten, %', cieClass: 'CIE-Klasse', fluxCode: 'CIE flux code', ugrCross: 'UGR 4H×8H quer', ugrEnd: 'UGR 4H×8H längs', cct: 'Farbtemp.', cri: 'CRI', lamp: 'Lampe', errors: 'Fehler', warnings: 'Warnungen', issues: 'Hinweise',
   },
+};
+
+const CLASS_LABELS: Record<Lang, Record<CieClass, string>> = {
+  ru: { direct: 'прямой', semiDirect: 'преим. прямой', generalDiffuse: 'рассеянный', semiIndirect: 'преим. отражённый', indirect: 'отражённый' },
+  en: { direct: 'direct', semiDirect: 'semi-direct', generalDiffuse: 'general diffuse', semiIndirect: 'semi-indirect', indirect: 'indirect' },
+  de: { direct: 'direkt', semiDirect: 'vorw. direkt', generalDiffuse: 'gleichförmig', semiIndirect: 'vorw. indirekt', indirect: 'indirekt' },
 };
 
 const ISSUE_LABELS: Record<Lang, [string, string, string, string]> = {
@@ -151,6 +173,7 @@ const SEVERITY: Record<Lang, Record<Issue['severity'], string>> = {
 
 function cellText(row: SummaryRow, c: Col, lang: Lang): string | number | null {
   const v = row[c.key];
+  if (c.key === 'cieClass') return CLASS_LABELS[lang][row.cieClass];
   if (c.key === 'issues') return row.issues.filter((i) => i.severity !== 'info').map((i) => formatIssue(i, lang)).join(' | ');
   if (v == null || v === '') return null;
   return v as string | number;

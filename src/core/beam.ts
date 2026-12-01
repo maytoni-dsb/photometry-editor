@@ -6,8 +6,10 @@
  * 10 % — поле), точку пересечения находим линейной интерполяцией. Угол — расстояние
  * между точками. Если профиль не опускается ниже порога до края данных — null.
  *
- * Это предварительный расчёт для сводной таблицы (этап 5); полный набор расчётов
- * (зональные потоки, класс по CIE, сверка с эталонами) — этап 6.
+ * Два определения (этап 6):
+ *  - IES (LM-63, по умолчанию) — пороги от максимума силы света в плоскости;
+ *  - CIE (S 017, 17-27-077) — пороги от силы света по оси пучка (γ = 0°). У «крыла летучей мыши»
+ *    (по оси меньше максимума) угол по CIE шире; если по оси света нет — null.
  */
 
 import { intensityC } from './angles';
@@ -45,19 +47,27 @@ function spread(pr: Array<[number, number]>, i0: number, thr: number): number | 
   return r == null || l == null ? null : r - l;
 }
 
+/** Определение угла: от максимума (IES) или от силы света по оси (CIE). */
+export type BeamDefinition = 'ies' | 'cie';
+
 /** Углы луча и поля в плоскостях C (тип C; для типа B — после пересчёта). */
-export function planeAngles(p: Photometry, c: number): PlaneAngles {
+export function planeAngles(p: Photometry, c: number, def: BeamDefinition = 'ies'): PlaneAngles {
   const pr = profile(p, c);
   let i0 = 0;
   for (let i = 1; i < pr.length; i++) if (pr[i][1] > pr[i0][1]) i0 = i;
   const max = pr[i0]?.[1] ?? 0;
   if (!(max > 0)) return { plane: c, beam: null, field: null };
   const r1 = (x: number | null) => (x == null ? null : Math.round(x * 10) / 10);
-  return { plane: c, beam: r1(spread(pr, i0, 0.5 * max)), field: r1(spread(pr, i0, 0.1 * max)) };
+  if (def === 'ies') return { plane: c, beam: r1(spread(pr, i0, 0.5 * max)), field: r1(spread(pr, i0, 0.1 * max)) };
+  // CIE: от оси пучка; идём от оси, пока сила света выше порога
+  const ia = pr.findIndex(([a]) => Math.abs(a) < 1e-9);
+  const axis = ia >= 0 ? pr[ia][1] : 0;
+  if (!(axis > 0)) return { plane: c, beam: null, field: null };
+  return { plane: c, beam: r1(spread(pr, ia, 0.5 * axis)), field: r1(spread(pr, ia, 0.1 * axis)) };
 }
 
 /** Углы в плоскостях C0–C180 и C90–C270 (для осевой симметрии — одна плоскость). */
-export function beamAngles(p: Photometry): PlaneAngles[] {
+export function beamAngles(p: Photometry, def: BeamDefinition = 'ies'): PlaneAngles[] {
   const axial = p.symmetry === 'axial' || p.hAngles.length === 1;
-  return (axial ? [0] : [0, 90]).map((c) => planeAngles(p, c));
+  return (axial ? [0] : [0, 90]).map((c) => planeAngles(p, c, def));
 }

@@ -47,7 +47,8 @@
     "polar": "Polar curve",
     "linear": "Cartesian",
     "ops": "Operations",
-    "body": "3D"
+    "body": "3D",
+    "calc": "Calculations"
   },
   "passport": {
     "file": "File",
@@ -136,7 +137,8 @@
     "importError": "Could not load sources: {{msg}}",
     "luminousTooBig": "The luminous area cannot be larger than the housing",
     "dupSources": "Sources {{list}} would get the same file names — set different CCTs or lamp articles (“LED / <article>”).",
-    "manufacturerFixed": "Manufacturer in all files is MAYTONI GmbH"
+    "manufacturerFixed": "Manufacturer in all files is MAYTONI GmbH",
+    "ugr": "UGR 4H×8H"
   },
   "sym": {
     "none": "none",
@@ -895,5 +897,53 @@
     "housing": "housing",
     "luminous": "opening",
     "hint": "What to write in the IES dimension line: housing dimensions (MAYTONI rule) or luminous opening (as in LM-63). The choice is remembered."
+  },
+  "calc": {
+    "beamTitle": "Beam and field angle",
+    "plane": "Plane",
+    "allPlanes": "All planes",
+    "beamIes": "Beam, IES",
+    "fieldIes": "Field, IES",
+    "beamCie": "Beam, CIE",
+    "fieldCie": "Field, CIE",
+    "beamNote": "Beam — 50 %, field — 10 %. IES — of the maximum intensity in the plane, CIE — of the intensity on the axis (γ 0°). They differ for batwing distributions.",
+    "classTitle": "Classification",
+    "luminaireFlux": "Luminaire flux",
+    "lor": "LOR",
+    "downUp": "Down / up",
+    "cieClass": "CIE class",
+    "class": {
+      "direct": "Direct",
+      "semiDirect": "Semi-direct",
+      "generalDiffuse": "General diffuse",
+      "semiIndirect": "Semi-indirect",
+      "indirect": "Indirect"
+    },
+    "fluxCode": "CIE flux code",
+    "fluxCodeHint": "N1–N3 — share of the downward flux in cones of 41.4°, 60°, 75.5°; N4 — downward flux, N5 — luminaire flux, both relative to lamp flux, %",
+    "ugrRef": "UGR 4H × 8H, 70/50/20",
+    "classNote": "Class by downward share: ≥ 90 % direct, 60–90 %, 40–60 %, 10–40 %, < 10 % indirect. UGR — crosswise / endwise.",
+    "zonesTitle": "Zonal flux",
+    "zone": "Zone γ",
+    "shareLum": "% luminaire",
+    "shareLamp": "% lamp",
+    "cumulative": "Cumulative, %",
+    "copy": "Copy",
+    "copied": "Copied",
+    "ugrTitle": "UGR table (CIE 190)",
+    "spacing": "Luminaire spacing",
+    "spacingHint": "0.25H — catalogue tables (DIALux, Relux); 1H — CIE 190 examples",
+    "reflectances": "Ceiling / walls / floor, %",
+    "crosswise": "Crosswise",
+    "endwise": "Endwise",
+    "ugrSummary": "4H × 8H, 70/50/20: crosswise {{cross}}, endwise {{end}}; maximum {{max}}.",
+    "ugrNote": "CIE 117 / 190 tabular method: luminaires 2 m above eye level, values for the luminaire flux. Matches Relux within 0.4; DIALux gives up to 1 lower in small rooms.",
+    "ugrError": {
+      "noLuminousArea": "No luminous area dimensions — set them in the passport.",
+      "noDownwardLight": "No downward flux — UGR is undefined."
+    },
+    "lumTitle": "Luminance of the luminous area, cd/m²",
+    "lumNote": "Maximum {{max}} cd/m² — C{{c}}, γ {{g}}°. Average over the visible luminous area (bottom and side faces).",
+    "room": "Room"
   }
 }

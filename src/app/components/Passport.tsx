@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { beamAngles, canCutToLower, compactSymmetry, naturalSteps } from '../../core/index';
+import { beamAngles, canCutToLower, cieClass, compactSymmetry, naturalSteps, ugrTable } from '../../core/index';
 import { HOUSE_MANUFACTURER } from '../../batch/house';
 import type { Dimensions, Lang, LampSet, Metadata, OpSpec, Photometry } from '../../core/index';
 import type { OpenFile } from '../doc';
@@ -106,6 +106,7 @@ export function Passport({ file, onPatch, onOp }: { file: OpenFile; onPatch: Pas
   const dv = step(p.vAngles);
   // угол рассеивания (50 % от максимума) по плоскостям; осевая симметрия — одно значение
   const beams = beamAngles(compactSymmetry(s.asC));
+  const ugr = useMemo(() => ugrTable(s.asC), [s.asC]);
   const gridText = t('passport.gridText', {
     hName,
     vName,
@@ -386,6 +387,8 @@ export function Passport({ file, onPatch, onOp }: { file: OpenFile; onPatch: Pas
                 ),
               )}
               {kv(t('passport.efficacy'), s.efficacy != null ? `${n(s.efficacy)} ${t('unit.lmw')}` : '')}
+              {kv(t('calc.cieClass'), t(`calc.class.${cieClass(s.dlor)}`))}
+              {kv(t('passport.ugr'), typeof ugr === 'string' ? '—' : `${n(ugr.ref.crosswise)} / ${n(ugr.ref.endwise)}`)}
               {p.ies && kv(t('passport.multiplier'), n(p.ies.multiplier, 6))}
               {p.ies && p.ies.tilt !== 'NONE' && kv(t('passport.tilt'), p.ies.tilt)}
             </dl>

@@ -39,12 +39,13 @@ import { OpsPanel, opLabel } from './components/OpsPanel';
 import { applyStep, baseName, deleteCurrent, isModified, liveChain, jumpTo, newDoc, openBytes, redo, undo, workOf, type OpenFile } from './doc';
 import { applyWork, patchWork, workFrom, OpError, type Issue, type MirrorPlane, type OpSpec, type Photometry, type Work } from '../core/index';
 import { loadFonts, type LoadedFonts } from './fonts';
+import { CalcTab } from './components/CalcTab';
 import { LANGS } from './i18n';
 import { load, save } from './storage';
 
-type Tab = 'passport' | 'table' | 'polar' | 'linear' | 'body' | 'ops';
+type Tab = 'passport' | 'table' | 'polar' | 'linear' | 'body' | 'ops' | 'calc';
 type Theme = 'system' | 'light' | 'dark';
-const TABS: Tab[] = ['passport', 'ops', 'table', 'polar', 'linear', 'body'];
+const TABS: Tab[] = ['passport', 'ops', 'table', 'polar', 'linear', 'body', 'calc'];
 
 /** Настройки графиков, общие для всех файлов. planes = null — плоскости по умолчанию для файла. */
 export interface ChartSettings extends Omit<ChartOptions, 'planes'> {
@@ -492,7 +493,7 @@ export default function App() {
     } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       doRedo();
-    } else if (mod && !e.shiftKey && ['1', '2', '3', '4', '5', '6'].includes(e.key) && active) {
+    } else if (mod && !e.shiftKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key) && active) {
       e.preventDefault();
       setTab(TABS[Number(e.key) - 1]);
     } else if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
@@ -777,6 +778,7 @@ export default function App() {
                 )}
                 {tab === 'table' && <IntensityTable file={active} onEdit={editCell} onOp={opActive} />}
                 {tab === 'body' && <Body3DTab file={active} settings={settings} />}
+                {tab === 'calc' && <CalcTab file={active} />}
                 {tab === 'ops' && (
                   <OpsPanel
                     file={active}

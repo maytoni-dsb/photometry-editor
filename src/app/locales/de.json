@@ -47,7 +47,8 @@
     "polar": "Polar-LVK",
     "linear": "Kartesische LVK",
     "ops": "Operationen",
-    "body": "3D"
+    "body": "3D",
+    "calc": "Berechnungen"
   },
   "passport": {
     "file": "Datei",
@@ -136,7 +137,8 @@
     "importError": "Quellen konnten nicht geladen werden: {{msg}}",
     "luminousTooBig": "Die leuchtende Fläche darf nicht größer als das Gehäuse sein",
     "dupSources": "Quellen {{list}} würden gleiche Dateinamen erhalten — unterschiedliche Farbtemperaturen oder Lampenartikel („LED / <Artikel>“) angeben.",
-    "manufacturerFixed": "Hersteller in allen Dateien ist MAYTONI GmbH"
+    "manufacturerFixed": "Hersteller in allen Dateien ist MAYTONI GmbH",
+    "ugr": "UGR 4H×8H"
   },
   "sym": {
     "none": "keine",
@@ -895,5 +897,53 @@
     "housing": "Gehäuse",
     "luminous": "Lichtaustritt",
     "hint": "Was in die Maßzeile der IES geschrieben wird: Gehäusemaße (MAYTONI-Regel) oder Lichtaustrittsfläche (wie in LM-63). Die Auswahl wird gespeichert."
+  },
+  "calc": {
+    "beamTitle": "Halbstreu- und Feldwinkel",
+    "plane": "Ebene",
+    "allPlanes": "Alle Ebenen",
+    "beamIes": "Halbstreuwinkel, IES",
+    "fieldIes": "Feldwinkel, IES",
+    "beamCie": "Halbstreuwinkel, CIE",
+    "fieldCie": "Feldwinkel, CIE",
+    "beamNote": "Halbstreuwinkel — 50 %, Feldwinkel — 10 %. IES — bezogen auf die maximale Lichtstärke der Ebene, CIE — auf die Lichtstärke in der Achse (γ 0°). Unterschiedlich bei Batwing-Verteilungen.",
+    "classTitle": "Klassifizierung",
+    "luminaireFlux": "Leuchtenlichtstrom",
+    "lor": "LOR",
+    "downUp": "Unten / oben",
+    "cieClass": "CIE-Klasse",
+    "class": {
+      "direct": "Direkt",
+      "semiDirect": "Vorwiegend direkt",
+      "generalDiffuse": "Gleichförmig",
+      "semiIndirect": "Vorwiegend indirekt",
+      "indirect": "Indirekt"
+    },
+    "fluxCode": "CIE flux code",
+    "fluxCodeHint": "N1–N3 — Anteil des unteren Lichtstroms in Kegeln 41,4°, 60°, 75,5°; N4 — Lichtstrom nach unten, N5 — Leuchtenlichtstrom, beide bezogen auf den Lampenlichtstrom, %",
+    "ugrRef": "UGR 4H × 8H, 70/50/20",
+    "classNote": "Klasse nach Anteil nach unten: ≥ 90 % direkt, 60–90 %, 40–60 %, 10–40 %, < 10 % indirekt. UGR — quer / längs.",
+    "zonesTitle": "Zonale Lichtströme",
+    "zone": "Zone γ",
+    "shareLum": "% Leuchte",
+    "shareLamp": "% Lampe",
+    "cumulative": "Kumuliert, %",
+    "copy": "Kopieren",
+    "copied": "Kopiert",
+    "ugrTitle": "UGR-Tabelle (CIE 190)",
+    "spacing": "Leuchtenabstand",
+    "spacingHint": "0,25H — Katalogtabellen (DIALux, Relux); 1H — Beispiele CIE 190",
+    "reflectances": "Decke / Wände / Boden, %",
+    "crosswise": "Quer",
+    "endwise": "Längs",
+    "ugrSummary": "4H × 8H, 70/50/20: quer {{cross}}, längs {{end}}; Maximum {{max}}.",
+    "ugrNote": "Tabellenverfahren CIE 117 / 190: Leuchten 2 m über Augenhöhe, Werte für den Leuchtenlichtstrom. Stimmt mit Relux auf 0,4 überein; DIALux liefert in kleinen Räumen bis zu 1 weniger.",
+    "ugrError": {
+      "noLuminousArea": "Keine Abmessungen der leuchtenden Fläche — im Pass angeben.",
+      "noDownwardLight": "Kein Lichtstrom nach unten — UGR nicht definiert."
+    },
+    "lumTitle": "Leuchtdichte der leuchtenden Fläche, cd/m²",
+    "lumNote": "Maximum {{max}} cd/m² — C{{c}}, γ {{g}}°. Mittelwert über die sichtbare leuchtende Fläche (Boden und Seiten).",
+    "room": "Raum"
   }
 }

@@ -45,5 +45,24 @@ export {
   type MirrorPlane,
   type GammaRange,
 } from './ops';
-export { beamAngles, planeAngles, type PlaneAngles } from './beam';
+export { beamAngles, planeAngles, type PlaneAngles, type BeamDefinition } from './beam';
+export {
+  fluxBetween,
+  zonalFluxes,
+  cieFluxCode,
+  cieClass,
+  luminousArea,
+  projectedArea,
+  luminance,
+  luminanceTable,
+  SUMMARY_ZONES,
+  CIE_CONES,
+  type Zone,
+  type ZonalResult,
+  type CieFluxCode,
+  type CieClass,
+  type LuminousArea,
+  type LuminanceTable,
+} from './calc';
+export { ugrTable, ugrRef, UGR_REF_ROOM, guthIndex, UGR_ROOMS, UGR_REFLECTANCES, UGR_H, type UgrTable, type UgrOptions, type UgrError } from './ugr';
 export { applyWork, denseFrom, patchWork, pchip, sample, sumWorks, workFrom, type OutGrid, type Work, type WorkComponent, type WorkResult } from './work';
