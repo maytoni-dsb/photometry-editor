@@ -656,7 +656,7 @@
     "all": "Alle {{n}}",
     "warnings": "Nur Warnungen",
     "errors": "Nur Fehler",
-    "hint": "Auswahl durch Ziehen (Shift erweitert, Klick auf die Zeilennummer — ganze Zeile). Strg+C / Strg+V kopieren und einfügen (auch aus Excel; ein Wert füllt die Auswahl), Entf löscht. Doppelklick, Enter oder F2 — Zelle bearbeiten; eine graue Zelle stammt aus der ersten Zeile der Gruppe — Doppelklick löst sie. Rechtsklick oder ⋯ — Zeilenmenü (Ausstattung, Modus, Artikel). Strg + Mausrad oder Mausrad über der Bildlaufleiste — horizontal; Spaltenbreite durch Ziehen der Kopfgrenze.",
+    "hint": "Auswahl durch Ziehen (Shift erweitert, Klick auf die Zeilennummer — ganze Zeile). Strg+C / Strg+V kopieren und einfügen (auch aus Excel; ein Wert füllt die Auswahl), Entf löscht; nur sichtbare Zeilen. Doppelklick, Enter oder F2 — Zelle bearbeiten; eine graue Zelle stammt aus der ersten Zeile der Gruppe — Doppelklick löst sie. Klick auf die Kopfzeile sortiert (Gruppen bleiben zusammen; dritter Klick — Standardreihenfolge); die Zeile darunter filtert: Text oder „>500“, „<0.1“, „=36“. Das Dreieck am Artikel klappt die Gruppe ein. Rechtsklick oder ⋯ — Zeilenmenü. Strg + Mausrad oder Mausrad über der Bildlaufleiste — horizontal; Spaltenbreite durch Ziehen der Kopfgrenze.",
     "emptyStart": "Dateien öffnen oder Ordner verbinden — die Tabelle wird daraus erstellt",
     "emptyNoTable": "Keine Tabelle gefunden: .xlsx-Datei wählen oder neue Tabelle anlegen",
     "detSource": "Quelle {{file}}",
@@ -693,7 +693,9 @@
       "nearestAngle": "Keine Messung bei {{want}}° — die nächste, {{got}}°, wird verwendet",
       "badLor": "LOR muss ein Anteil 0…1 sein (jetzt „{{v}}“)",
       "lorMismatch": "Lampen mit {{angle}}° haben unterschiedlichen LOR: {{list}} — muss einer sein",
-      "needSocket": "Es gibt Messungen „~ Winkel“ — Sockel angeben, das ist eine Leuchte für Lampe"
+      "needSocket": "Es gibt Messungen „~ Winkel“ — Sockel angeben, das ist eine Leuchte für Lampe",
+      "noMeasureSet": "Keine Messung „~ Winkel“ für die Ausstattung „{{acc}}“ — Datei „<Artikel> ~ <Winkel> + {{acc}}“ nötig",
+      "noMeasureAngle": "Keine Messung bei {{want}}°: die nächste ({{near}}°) gehört zu einer anderen Lampe desselben Sockels"
     },
     "paste": "In ausgewählte Zellen einfügen (Strg+V)",
     "pasteDenied": "Der Browser hat den Zugriff auf die Zwischenablage verweigert — Strg+V drücken",
@@ -721,7 +723,7 @@
     "col": {
       "LampSocket": "Sockel",
       "LampBeamAngle": "Lampenwinkel",
-      "LOR": "LOR"
+      "LightOutputRatio": "LOR"
     },
     "saveFormat": "Speicherformat",
     "fileByArticle": "— nach Artikel —",
@@ -760,7 +762,82 @@
         "cri": "CRI",
         "watts": "Leistung, W",
         "angle": "Winkel"
-      }
+      },
+      "shown": "angezeigt: {{n}}"
+    },
+    "sortHint": "Klick — sortieren ▲ / ▼ / Standard",
+    "filterPh": "Filter",
+    "filterAria": "Spalte {{col}} filtern",
+    "colHint": {
+      "SourceFile": "Quelldatei IES / LDT der Zeile. Nur im Fenster, nicht in der Tabelle",
+      "BaseNumber": "Leuchtenartikel — Teil von LuminaireNumber vor „ + “ und „ @ “. Gemeinsam für die Gruppe",
+      "Accessories": "Ausstattung: einzelne Artikel nach „ + “ — Lampe, Linse, Wabenraster",
+      "Mode": "Modus nach „ @ “: umschaltbare Farbtemperatur oder Ausstrahlwinkel",
+      "LuminaireName": "Leuchtenname. Gemeinsam für die Gruppe",
+      "TypeIndicator": "EULUMDAT-Typ (Ityp): 1 — punktförmig rotationssymmetrisch, 2 — linear, 3 — punktförmig. Leer — nach Abmessungen",
+      "SymmetryIndicator": "Symmetrierung: 0 — keine, 1 — rotationssymmetrisch, 2 — C0–C180, 3 — C90–C270, 4 — beide Ebenen",
+      "LuminaireLength": "Gehäuselänge, m (entlang C90)",
+      "LuminaireWidth": "Gehäusebreite, m (0 — rund)",
+      "LuminaireHeight": "Gehäusehöhe, m",
+      "LEOlength": "Länge der Lichtaustrittsfläche, m",
+      "LEOwidth": "Breite der Lichtaustrittsfläche, m (0 — rund)",
+      "LampSocket": "Lampensockel (GU10, GX53…). Gesetzt — Leuchte für Lampe",
+      "LampBeamAngle": "Ausstrahlwinkel der Lampe, °. Aus dem Lampenkatalog; wählt die Messung „~ Winkel“",
+      "LightOutputRatio": "Leuchtenbetriebswirkungsgrad, 0…1. Aus der Messung; gemeinsam für Lampen eines Winkels",
+      "NumberOfLampSets": "Anzahl der Bestückungen; mehr als 1 — eine Datei je Bestückung",
+      "NumberOfLamps": "Lampen je Bestückung; −1 — absolute Photometrie",
+      "LampType": "Lampentyp oder -artikel",
+      "LuminousFlux": "Lichtstrom der Leuchte (Bestückung), lm. Für Lampen — Lampenlichtstrom × LOR",
+      "CCT": "Farbtemperatur, K",
+      "CRI": "Farbwiedergabeindex",
+      "Power": "Leistung der Bestückung, W",
+      "LampNumber": "Lampenartikel"
+    },
+    "grp": {
+      "lamps": "Lampen: {{n}}",
+      "modes": "Modi: {{n}}",
+      "configs": "Ausstattungen: {{n}}"
+    },
+    "view": {
+      "colSets": "Spaltensatz",
+      "body": "Gehäuse",
+      "led": "LED",
+      "lamps": "Lampen",
+      "all": "Alle",
+      "expandAll": "Alle aufklappen",
+      "collapseAll": "Alle einklappen",
+      "expand": "Gruppe aufklappen",
+      "collapse": "Gruppe einklappen",
+      "resetFilters": "Filter zurücksetzen ({{n}})"
+    },
+    "prob": {
+      "button": "Probleme ({{n}})",
+      "none": "Keine Probleme",
+      "row": "Zeile {{n}}",
+      "fixUnlink": "Lösen (Werte der Dateien)",
+      "fixAccept": "Erste Zeile übernehmen",
+      "fixLor": "LOR aus der Messung",
+      "noSource": "Keine Quelldatei",
+      "noMeasures": "Keine Messungen „~ Winkel“",
+      "noMeasureSet": "Keine Messung für die Ausstattung",
+      "noMeasureAngle": "Keine Messung für den Lampenwinkel",
+      "nearestAngle": "Messung des nächsten Winkels verwendet",
+      "noAngle": "Kein Lampenwinkel",
+      "groupDiff": "Gemeinsame Felder der Datei weichen von der ersten Zeile ab",
+      "lorMismatch": "Unterschiedlicher LOR bei Lampen eines Winkels",
+      "duplicate": "Artikel doppelt",
+      "badFlux": "Lichtstrom fehlt oder ungültig",
+      "listLength": "Anzahl der Werte ≠ Anzahl der Bestückungen",
+      "badNumber": "Keine Zahl",
+      "mmNotM": "Maß sieht nach mm statt m aus",
+      "badSymmetry": "Ungültiger SymmetryIndicator",
+      "badType": "Ungültiger TypeIndicator",
+      "needSocket": "Kein Sockel",
+      "badLor": "Ungültiger LOR",
+      "noArticle": "Kein Artikel",
+      "cctNeeded": "Farbtemperaturen fehlen",
+      "cctRepeat": "Farbtemperaturen wiederholen sich",
+      "badSets": "Ungültige Anzahl der Bestückungen"
     }
   },
   "user": {

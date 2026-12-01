@@ -1119,3 +1119,45 @@ p.warn { color: var(--warn, #b26a00); }
 .tcat-backdrop { z-index: 70; }
 .modal.tcat-win { width: min(860px, 100%); max-height: 86vh; display: flex; flex-direction: column; }
 .tcat-grid { max-height: 64vh; }
+
+/* --- v0.34: «По таблице» — наборы колонок, сворачиваемые группы, сортировка, фильтры, список проблем */
+.tview { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tview .tseg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.tview .tseg button { height: 30px; padding: 0 12px; border: 0; background: var(--card); color: var(--ink2); font: inherit; font-size: 12.5px; cursor: pointer; }
+.tview .tseg button + button { border-left: 1px solid var(--line); }
+.tview .tseg button.on { background: var(--soft); color: var(--ink); font-weight: 500; }
+.tview .tbtn.small { height: 30px; font-size: 12.5px; }
+.tview .tprob { display: inline-flex; align-items: center; gap: 6px; }
+.tview .tprob svg { color: var(--warn, #b26a00); }
+.tview .tprob.none svg { color: var(--ok, #2e7d32); }
+.tview .tprob.on { background: var(--soft); border-color: var(--ink3); }
+.tgrid thead tr.thead1 th { height: 31px; }
+.tgrid thead tr.tflt th { top: 31px; padding: 3px 4px; background: var(--card); }
+.tgrid thead tr.tflt th.tst { background: var(--card); }
+.tgrid .tfin { width: 100%; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 5px; background: var(--card); color: var(--ink); font: inherit; font-size: 12px; }
+.tgrid .tfin::placeholder { color: var(--muted); }
+.tgrid .tfin.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
+.tgrid th.tsort { cursor: pointer; user-select: none; }
+.tgrid th.tsort:hover { color: var(--ink); }
+.tgrid .tsortmark { margin-left: 5px; font-size: 9px; color: var(--accent); vertical-align: 1px; }
+.tgrid .ttog, .tprobs .ttog {
+  width: 18px; height: 18px; padding: 0; margin: 0 3px 0 -3px; border: 0; border-radius: 4px; background: transparent; color: var(--ink3);
+  cursor: pointer; display: inline-grid; place-items: center; vertical-align: -4px;
+}
+.tgrid .ttog:hover, .tprobs .ttog:hover { background: var(--soft); color: var(--ink); }
+.tgrid .ttog-sp { display: inline-block; width: 18px; margin: 0 3px 0 -3px; }
+.tgrid .tsum { color: var(--ink2); font-size: 12px; }
+.tgrid tr.tctx td:not(.tst) { color: var(--muted); }
+.tprobs { margin-top: 6px; max-height: 32vh; overflow: auto; border: 1px solid var(--rule); border-radius: 8px; padding: 4px 10px; }
+.tprobs .tpg { border-bottom: 1px solid var(--rule); padding: 5px 0; }
+.tprobs .tpg:last-child { border-bottom: 0; }
+.tprobs .tph { display: flex; align-items: center; gap: 6px; }
+.tprobs .tph .warn { color: var(--warn, #b26a00); } .tprobs .tph .error { color: var(--err); }
+.tprobs .tph svg { vertical-align: -2px; }
+.tprobs .tph .grow { flex: 1; }
+.tprobs .tph .btn.small { height: 26px; font-size: 12px; }
+.tprobs .tpl { list-style: none; margin: 4px 0 2px 24px; padding: 0; }
+.tprobs .tpl li { padding: 2px 0; }
+.tprobs .tpl .link { font-size: 12.5px; }
+.tview .btn, .tprobs .btn { width: auto; flex: none; padding: 0 12px; white-space: nowrap; }
+.tprobs .tph > span:not(.grow) { white-space: nowrap; }

@@ -83,7 +83,9 @@ describe('таблица по файлам', () => {
     expect(cell(m.table, 0, 'LuminaireName')).toBe('Alpha'); // пустая ячейка не затирает
     expect(m.table.columns).toContain('Extra');
     const plans = planTable(m.table, groupIndex(groups));
-    expect(plans[2].messages.some((x) => x.code === 'noSource')).toBe(true);
+    // порядок — как в загруженной таблице, строки только из файлов — после
+    expect(m.table.rows.map((_, r) => cell(m.table, r, 'LuminaireNumber'))).toEqual(['test-a', 'TEST-NEW', 'TEST-B']);
+    expect(plans[1].messages.some((x) => x.code === 'noSource')).toBe(true);
   });
 
   it('CSV: «;», кавычки, BOM — туда и обратно', () => {

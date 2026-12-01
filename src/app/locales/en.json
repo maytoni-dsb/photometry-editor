@@ -656,7 +656,7 @@
     "all": "All {{n}}",
     "warnings": "Warnings only",
     "errors": "Errors only",
-    "hint": "Select by dragging (Shift extends, click the row number for the whole row). Ctrl+C / Ctrl+V copy and paste (also from Excel; one value fills the selection), Delete clears. Double-click, Enter or F2 edits a cell; a grey cell comes from the group’s first row — double-click unlinks it. Right-click or ⋯ opens the row menu (configuration, mode, article). Ctrl + wheel or wheel over the scrollbar scrolls horizontally; drag a header border to resize a column.",
+    "hint": "Select by dragging (Shift extends, click the row number for the whole row). Ctrl+C / Ctrl+V copy and paste (also from Excel; one value fills the selection), Delete clears; only visible rows are affected. Double-click, Enter or F2 edits a cell; a grey cell comes from the group’s first row — double-click unlinks it. Click a header to sort (groups stay together; third click — default order); the row under the headers filters: text or “>500”, “<0.1”, “=36”. The triangle next to an article collapses its group. Right-click or ⋯ opens the row menu. Ctrl + wheel or wheel over the scrollbar scrolls horizontally; drag a header border to resize a column.",
     "emptyStart": "Open files or connect a folder — the table is built from them",
     "emptyNoTable": "No table found: choose an .xlsx file or create a new table",
     "detSource": "source {{file}}",
@@ -693,7 +693,9 @@
       "nearestAngle": "No measurement at {{want}}° — the nearest, {{got}}°, is used",
       "badLor": "LOR must be a fraction 0…1 (now “{{v}}”)",
       "lorMismatch": "Lamps at {{angle}}° have different LOR: {{list}} — must be one value",
-      "needSocket": "There are “~ angle” measurements — set the socket, this is a luminaire for a lamp"
+      "needSocket": "There are “~ angle” measurements — set the socket, this is a luminaire for a lamp",
+      "noMeasureSet": "No “~ angle” measurement for accessories “{{acc}}” — a file “<article> ~ <angle> + {{acc}}” is needed",
+      "noMeasureAngle": "No measurement at {{want}}°: the nearest ({{near}}°) belongs to another lamp of the same socket"
     },
     "paste": "Paste into selected cells (Ctrl+V)",
     "pasteDenied": "The browser did not allow reading the clipboard — press Ctrl+V",
@@ -721,7 +723,7 @@
     "col": {
       "LampSocket": "Socket",
       "LampBeamAngle": "Lamp angle",
-      "LOR": "LOR"
+      "LightOutputRatio": "LOR"
     },
     "saveFormat": "Save format",
     "fileByArticle": "— by article —",
@@ -760,7 +762,82 @@
         "cri": "CRI",
         "watts": "Power, W",
         "angle": "Angle"
-      }
+      },
+      "shown": "shown: {{n}}"
+    },
+    "sortHint": "Click to sort ▲ / ▼ / default",
+    "filterPh": "filter",
+    "filterAria": "Filter column {{col}}",
+    "colHint": {
+      "SourceFile": "Source IES / LDT file of the row. Window only, not written to the table",
+      "BaseNumber": "Luminaire article — the part of LuminaireNumber before “ + ” and “ @ ”. Shared by the group",
+      "Accessories": "Configuration: separate articles after “ + ” — lamp, lens, honeycomb",
+      "Mode": "Mode after “ @ ”: switchable CCT or beam angle",
+      "LuminaireName": "Luminaire name. Shared by the group",
+      "TypeIndicator": "EULUMDAT type (Ityp): 1 — point, rotationally symmetric, 2 — linear, 3 — point. Empty — by dimensions",
+      "SymmetryIndicator": "Symmetrisation: 0 — none, 1 — rotational, 2 — C0–C180, 3 — C90–C270, 4 — both planes",
+      "LuminaireLength": "Housing length, m (along C90)",
+      "LuminaireWidth": "Housing width, m (0 — round)",
+      "LuminaireHeight": "Housing height, m",
+      "LEOlength": "Luminous area length, m",
+      "LEOwidth": "Luminous area width, m (0 — round)",
+      "LampSocket": "Lamp socket (GU10, GX53…). Set — luminaire for a lamp",
+      "LampBeamAngle": "Lamp beam angle, °. From the lamp catalogue; selects the “~ angle” measurement",
+      "LightOutputRatio": "Light output ratio, 0…1. From the measurement; shared by lamps of one angle",
+      "NumberOfLampSets": "Number of lamp sets (sources); more than 1 — a file per set",
+      "NumberOfLamps": "Lamps per set; −1 — absolute photometry",
+      "LampType": "Lamp type or article",
+      "LuminousFlux": "Luminaire (set) luminous flux, lm. For lamps — lamp flux × LOR",
+      "CCT": "Colour temperature, K",
+      "CRI": "Colour rendering index",
+      "Power": "Set power, W",
+      "LampNumber": "Lamp article"
+    },
+    "grp": {
+      "lamps": "lamps: {{n}}",
+      "modes": "modes: {{n}}",
+      "configs": "configurations: {{n}}"
+    },
+    "view": {
+      "colSets": "Column set",
+      "body": "Housing",
+      "led": "LED",
+      "lamps": "Lamps",
+      "all": "All",
+      "expandAll": "Expand all",
+      "collapseAll": "Collapse all",
+      "expand": "Expand group",
+      "collapse": "Collapse group",
+      "resetFilters": "Reset filters ({{n}})"
+    },
+    "prob": {
+      "button": "Problems ({{n}})",
+      "none": "No problems",
+      "row": "Row {{n}}",
+      "fixUnlink": "Unlink (file values)",
+      "fixAccept": "Accept first row",
+      "fixLor": "Take LOR from measurement",
+      "noSource": "No source file",
+      "noMeasures": "No “~ angle” measurements",
+      "noMeasureSet": "No measurement for the accessory set",
+      "noMeasureAngle": "No measurement for the lamp angle",
+      "nearestAngle": "Nearest-angle measurement used",
+      "noAngle": "No lamp angle",
+      "groupDiff": "Shared fields in the file differ from the group’s first row",
+      "lorMismatch": "Different LOR for lamps of one angle",
+      "duplicate": "Duplicate article",
+      "badFlux": "Missing or invalid flux",
+      "listLength": "Value count ≠ number of sets",
+      "badNumber": "Not a number",
+      "mmNotM": "Dimension looks like mm instead of m",
+      "badSymmetry": "Invalid SymmetryIndicator",
+      "badType": "Invalid TypeIndicator",
+      "needSocket": "No socket",
+      "badLor": "Invalid LOR",
+      "noArticle": "No article",
+      "cctNeeded": "Set CCTs missing",
+      "cctRepeat": "Set CCTs repeat",
+      "badSets": "Invalid number of sets"
     }
   },
   "user": {

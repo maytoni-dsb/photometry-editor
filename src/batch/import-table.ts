@@ -11,13 +11,17 @@
 import { applyOp, summarize, type Issue, type LampSet, type Photometry, type Symmetry } from '../core/index';
 import {
   articleOf,
+  gatherGroups,
   groupHeads,
+  reorderRows,
   guessSocket,
   inferLinks,
+  lampAngles,
+  lampOf,
   LIGHT_COLUMNS,
+  measureFor,
   measureIndex,
   parseMeasure,
-  pickMeasure,
   renumber,
   rowKind,
   sortGroups,
@@ -53,7 +57,7 @@ export const IMPORT_COLUMNS = [
   // v0.33: лампы
   'LampSocket',
   'LampBeamAngle',
-  'LOR',
+  'LightOutputRatio',
 ] as const;
 export type ImportColumn = (typeof IMPORT_COLUMNS)[number];
 
@@ -72,8 +76,11 @@ export interface ImportTable {
   files?: string[];
   /** Отвязанные от первой строки группы общие поля строки (имена колонок в нижнем регистре). */
   unlinked?: string[][];
-  /** Общие поля, которые в исходных файлах группы расходились (взяты из первой строки) — предупреждение. */
-  diverged?: string[][];
+  /**
+   * Общие поля, которые в исходных файлах группы расходились (взяты из первой строки) — предупреждение;
+   * ключ — колонка в нижнем регистре, значение — из файла (для «Отвязать»).
+   */
+  diverged?: Array<Record<string, string>>;
 }
 
 export interface RowMessage {
@@ -117,7 +124,8 @@ export function emptyTable(): ImportTable {
 
 /** Таблица из ячеек листа: первая строка — заголовки; пустые строки в конце отбрасываются. */
 export function tableFromCells(cells: string[][]): ImportTable {
-  const columns = (cells[0] ?? []).map((c) => c.trim());
+  // v0.34: LOR → LightOutputRatio (таблицы, сохранённые в v0.33)
+  const columns = (cells[0] ?? []).map((c) => (c.trim().toLowerCase() === 'lor' ? 'LightOutputRatio' : c.trim()));
   const rows = cells.slice(1).map((r) => columns.map((_, i) => (r[i] ?? '').trim()));
   while (rows.length && rows[rows.length - 1].every((c) => !c)) rows.pop();
   return { columns, rows };
@@ -175,8 +183,14 @@ function perSet(s: string, n: number): string[] | null {
 export interface PlanCtx {
   heads: number[];
   measures: Map<string, Measure[]>;
+  /** Углы ламп по цоколю (каталог + строки ламп) — для подбора ближайшего измерения. */
+  angles: Map<string, number[]>;
 }
-export const planCtx = (t: ImportTable, sources: SourceIndex): PlanCtx => ({ heads: groupHeads(t), measures: measureIndex(sources.keys()) });
+export const planCtx = (t: ImportTable, sources: SourceIndex, catalog?: CatalogLamp[] | null): PlanCtx => ({
+  heads: groupHeads(t),
+  measures: measureIndex(sources.keys()),
+  angles: lampAngles(t, catalog),
+});
 
 /** Разбор и проверка строки: что получится и что не так. */
 export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: PlanCtx = planCtx(t, sources)): RowPlan {
@@ -203,6 +217,8 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
   };
   const a = articleOf(t, row);
   const list0 = ctx.measures.get(a.base.toLowerCase());
+  /** У лампы нет измерения — поток не посчитать, ошибка потока не дублируется. */
+  let measureErr = false;
 
   // размеры, м
   for (const c of ['LuminaireLength', 'LuminaireWidth', 'LuminaireHeight', 'LEOlength', 'LEOwidth'] as const) {
@@ -214,32 +230,36 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
   }
   const typS = g('TypeIndicator');
   if (typS !== '' && !(Number.isInteger(num(typS)) && num(typS) >= 0 && num(typS) <= 3)) err('badType', 'TypeIndicator', { v: typS });
-  for (const c of t.diverged?.[row] ?? []) {
+  for (const c of Object.keys(t.diverged?.[row] ?? {})) {
     const col = IMPORT_COLUMNS.find((x) => x.toLowerCase() === c);
     if (col) warn('groupDiff', col, { row: ctx.heads[row] + 1 });
   }
 
   // светильник под лампу: файла не даёт, проверяются только общие поля
   if (kind === 'lampHead') {
-    if (list0?.length) msgs.push({ level: 'info', code: 'measures', params: { list: list0.map((m) => `${m.angle}°`).join(', ') } });
+    if (list0?.length) msgs.push({ level: 'info', code: 'measures', params: { list: list0.map((m) => `${m.angle}°${m.acc.length ? ` + ${m.acc.join(' + ')}` : ''}`).join(', ') } });
     else warn('noMeasures');
     plan.status = msgs.some((m) => m.level === 'error') ? 'error' : msgs.some((m) => m.level === 'warning') ? 'warning' : 'base';
     return plan;
   }
 
   if (kind === 'lamp') {
-    // лампа: исходник — измерение светильника с тем же углом лампы (или ближайшим)
+    // лампа: исходник — измерение светильника того же набора комплектующих с тем же углом лампы (или ближайшим)
     const ang = num(g('LampBeamAngle'));
+    measureErr = true;
     if (!list0?.length) err('noMeasures');
-    else if (!Number.isFinite(ang)) {
-      err('noAngle', 'LampBeamAngle');
-    } else {
-      const pm = pickMeasure(list0, ang)!;
-      useSource(pm.m.key);
-      if (!pm.exact) warn('nearestAngle', 'LampBeamAngle', { want: ang, got: pm.m.angle });
+    else {
+      const pm = measureFor(t, row, ctx.measures, ctx.angles);
+      if (pm.m) {
+        measureErr = false;
+        useSource(pm.m.key);
+        if (!pm.exact) warn('nearestAngle', 'LampBeamAngle', { want: ang, got: pm.m.angle });
+      } else if (pm.reason === 'noAngle') err('noAngle', 'LampBeamAngle');
+      else if (pm.reason === 'noSet') err('noMeasureSet', 'LuminaireNumber', { acc: lampOf(t, row).acc.join(' + ') || '—' });
+      else err('noMeasureAngle', 'LampBeamAngle', { want: ang, near: pm.near ?? '' });
     }
-    const lor = g('LOR');
-    if (lor !== '' && !(num(lor) > 0 && num(lor) <= 1.5)) err('badLor', 'LOR', { v: lor });
+    const lor = g('LightOutputRatio');
+    if (lor !== '' && !(num(lor) > 0 && num(lor) <= 1.5)) err('badLor', 'LightOutputRatio', { v: lor });
   } else {
     const key = t.files?.[row] || article.toLowerCase();
     if (key && !useSource(key)) {
@@ -268,7 +288,7 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
   }
   const fluxes = perSet(g('LuminousFlux'), n);
   if (!fluxes) err('listLength', 'LuminousFlux', { n, got: list(g('LuminousFlux')).length });
-  else if (fluxes.some((f) => !(num(f) > 0))) err('badFlux', 'LuminousFlux', { v: g('LuminousFlux') || '—' });
+  else if (fluxes.some((f) => !(num(f) > 0)) && !measureErr) err('badFlux', 'LuminousFlux', { v: g('LuminousFlux') || '—' });
   const ccts = perSet(g('CCT'), n);
   for (const c of ['NumberOfLamps', 'LampType', 'CRI', 'Power'] as const) {
     if (!perSet(g(c), n)) err('listLength', c, { n, got: list(g(c)).length });
@@ -299,8 +319,8 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
  * Проверка всей таблицы: повторы артикулов — у второй и следующих строк ошибка (одинаковые имена файлов);
  * лампы одного светильника с одним углом обязаны иметь одинаковый КПД.
  */
-export function planTable(t: ImportTable, sources: SourceIndex): RowPlan[] {
-  const ctx = planCtx(t, sources);
+export function planTable(t: ImportTable, sources: SourceIndex, catalog?: CatalogLamp[] | null): RowPlan[] {
+  const ctx = planCtx(t, sources, catalog);
   const plans = t.rows.map((_, i) => planRow(t, i, sources, ctx));
   const bad = (p: RowPlan, code: string, col: ImportColumn, params: RowMessage['params']) => {
     p.messages.push({ level: 'error', code, col, params });
@@ -320,11 +340,11 @@ export function planTable(t: ImportTable, sources: SourceIndex): RowPlan[] {
     byAngle.set(k, [...(byAngle.get(k) ?? []), p]);
   }
   for (const ps of byAngle.values()) {
-    const lors = ps.map((p) => num(cell(t, p.row, 'LOR')));
+    const lors = ps.map((p) => num(cell(t, p.row, 'LightOutputRatio')));
     const ref = lors.find((x) => Number.isFinite(x));
     if (ref == null || lors.every((x) => !Number.isFinite(x) || Math.abs(x - ref) < 5e-4)) continue;
     const ang = cell(t, ps[0].row, 'LampBeamAngle');
-    for (const p of ps) bad(p, 'lorMismatch', 'LOR', { angle: ang, list: [...new Set(lors.filter(Number.isFinite))].join(' / ') });
+    for (const p of ps) bad(p, 'lorMismatch', 'LightOutputRatio', { angle: ang, list: [...new Set(lors.filter(Number.isFinite))].join(' / ') });
   }
   return plans;
 }
@@ -382,7 +402,7 @@ export function applyRow(p0: Photometry, t: ImportTable, row: number, set: numbe
   };
   if (plan.kind === 'lamp') {
     // лампа: относительная фотометрия, поток лампы = поток светильника / КПД
-    const lor = num(g('LOR'));
+    const lor = num(g('LightOutputRatio'));
     lamp.count = 1;
     lamp.flux = lor > 0 ? flux / lor : flux;
   }
@@ -479,6 +499,9 @@ export function rowFromPhotometry(p: Photometry, article: string, columns: strin
   });
 }
 
+/** Измерения ламповых светильников по группам файлов (имена — с регистром файлов). */
+export const measuresOf = (groups: Map<string, SourceGroup>) => measureIndex([...groups.values()].map((g) => g.base));
+
 /** КПД файла (доля) по ключу группы — для строк ламп. */
 export const lorOfGroups =
   (groups: Map<string, SourceGroup>) =>
@@ -522,10 +545,12 @@ export function tableFromSources(groups: Map<string, SourceGroup>, catalog?: Cat
   t = {
     ...t,
     unlinked: t.rows.map(() => []),
-    diverged: t.rows.map((_, r) => (heads[r] === r ? [] : COMMON_COLUMNS.filter((c) => cell(t, r, c) !== cell(t, heads[r], c)).map((c) => c.toLowerCase()))),
+    diverged: t.rows.map((_, r) =>
+      heads[r] === r ? {} : Object.fromEntries(COMMON_COLUMNS.filter((c) => cell(t, r, c) !== cell(t, heads[r], c)).map((c) => [c.toLowerCase(), cell(t, r, c)])),
+    ),
   };
   t = syncGroups(t);
-  if (catalog?.length) t = substituteLamps(t, catalog, measureIndex(groups.keys()), lorOfGroups(groups)).table;
+  if (catalog?.length) t = substituteLamps(t, catalog, measuresOf(groups), lorOfGroups(groups)).table;
   return renumber(t);
 }
 
@@ -542,12 +567,14 @@ export function mergeTable(base: ImportTable, loaded: ImportTable): { table: Imp
   const rows = base.rows.map((r) => columns.map((c) => { const i = at(base.columns, c); return i < 0 ? '' : (r[i] ?? ''); }));
   const files = [...(base.files ?? base.rows.map(() => ''))];
   const unlinked = base.rows.map((_, i) => [...(base.unlinked?.[i] ?? [])]);
-  const diverged = base.rows.map((_, i) => [...(base.diverged?.[i] ?? [])]);
+  const diverged: Array<Record<string, string>> = base.rows.map((_, i) => ({ ...(base.diverged?.[i] ?? {}) }));
   const artB = at(columns, 'LuminaireNumber');
   const artL = at(loaded.columns, 'LuminaireNumber');
   let matched = 0;
   let added = 0;
   const touched = new Set<number>();
+  /** Порядок строк — как в загруженной таблице (сохранённый порядок), строки только из файлов — после. */
+  const rank = new Map<number, number>();
   for (const lr of loaded.rows) {
     if (lr.every((x) => !x.trim())) continue;
     const art = (artL >= 0 ? lr[artL] : '').trim().toLowerCase();
@@ -556,11 +583,12 @@ export function mergeTable(base: ImportTable, loaded: ImportTable): { table: Imp
       rows.push(columns.map(() => ''));
       files.push('');
       unlinked.push([]);
-      diverged.push([]);
+      diverged.push({});
       ri = rows.length - 1;
       added++;
     } else matched++;
     touched.add(ri);
+    if (!rank.has(ri)) rank.set(ri, rank.size);
     loaded.columns.forEach((c, li) => {
       const v = (lr[li] ?? '').trim();
       const bi = at(columns, c);
@@ -568,8 +596,12 @@ export function mergeTable(base: ImportTable, loaded: ImportTable): { table: Imp
     });
   }
   // значения из таблицы важнее расхождений файлов
-  for (const i of touched) diverged[i] = [];
-  let t: ImportTable = sortGroups({ columns, rows, files, unlinked, diverged });
+  for (const i of touched) diverged[i] = {};
+  let t: ImportTable = { columns, rows, files, unlinked, diverged };
+  if (rank.size) {
+    const order = rows.map((_, i) => i).sort((a, b) => (rank.get(a) ?? rank.size + a) - (rank.get(b) ?? rank.size + b));
+    t = gatherGroups(reorderRows(t, order));
+  } else t = sortGroups(t);
   t = renumber(syncGroups(inferLinks(t)));
   return { table: t, matched, added };
 }

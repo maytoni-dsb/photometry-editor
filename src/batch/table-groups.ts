@@ -1,5 +1,5 @@
 /**
- * Комплектация в таблице «По таблице» (v0.33).
+ * Комплектация в таблице «По таблице» (v0.33, v0.34 — комплектующие у ламп, порядок по умолчанию).
  *
  * Артикул: `<артикул> + <комплектующее> + … @ <режим>`. «+» — отдельный покупной артикул (лампа, линза,
  * сотовая решётка); «@» — режим того же светильника (переключаемая CCT, угол рассеивания), всегда в конце.
@@ -37,38 +37,67 @@ export function joinArticle(a: ArticleParts): string {
 export const partsText = (parts: string[]) => parts.join(' + ');
 export const partsFromText = (s: string) => s.split('+').map((x) => x.trim()).filter(Boolean);
 
-/** Имя исходного файла измерения ламповых светильников: «<артикул> ~ <угол>». */
-export function parseMeasure(name: string): { base: string; angle: number } | null {
-  const m = /^(.*?)\s*~\s*(\d+(?:[.,]\d+)?)\s*°?$/.exec(name.trim());
+/** Естественное сравнение строк: «Lens-9» раньше «Lens-10», без учёта регистра. */
+export const natCmp = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+
+/** Ключ набора комплектующих: без учёта порядка и регистра. */
+export const accKey = (acc: string[]) => acc.map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(' + ');
+
+/**
+ * Имя исходного файла измерения ламповых светильников: «<артикул> ~ <угол>» или
+ * «<артикул> ~ <угол> + <комплектующее> + …» (v0.34).
+ */
+export function parseMeasure(name: string): { base: string; angle: number; acc: string[] } | null {
+  const m = /^(.*?)\s*~\s*(\d+(?:[.,]\d+)?)\s*°?\s*(\+.*)?$/.exec(name.trim());
   if (!m || !m[1].trim()) return null;
-  return { base: m[1].trim(), angle: Number(m[2].replace(',', '.')) };
+  return { base: m[1].trim(), angle: Number(m[2].replace(',', '.')), acc: partsFromText(m[3] ?? '') };
 }
 
 export interface Measure {
   angle: number;
   /** Ключ исходного файла (имя без расширения, нижний регистр). */
   key: string;
+  /** Комплектующие измерения (как в имени файла) и их ключ. */
+  acc: string[];
+  accKey: string;
 }
 
-/** Измерения по базовому артикулу (нижний регистр), по возрастанию угла. */
-export function measureIndex(keys: Iterable<string>): Map<string, Measure[]> {
+/**
+ * Измерения по базовому артикулу (нижний регистр), по возрастанию угла. Имена — как у файлов (регистр комплектующих
+ * сохраняется для имён строк); ключ — имя в нижнем регистре.
+ */
+export function measureIndex(names: Iterable<string>): Map<string, Measure[]> {
   const m = new Map<string, Measure[]>();
-  for (const key of keys) {
-    const p = parseMeasure(key);
+  for (const name of names) {
+    const key = name.toLowerCase();
+    const p = parseMeasure(name);
     if (!p) continue;
     const b = p.base.toLowerCase();
-    m.set(b, [...(m.get(b) ?? []), { angle: p.angle, key }]);
+    m.set(b, [...(m.get(b) ?? []), { angle: p.angle, key, acc: p.acc, accKey: accKey(p.acc) }]);
   }
   for (const v of m.values()) v.sort((a, b) => a.angle - b.angle);
   return m;
 }
 
-/** Измерение для угла лампы: тот же угол (±0,5°) или ближайший. */
-export function pickMeasure(list: Measure[] | undefined, angle: number): { m: Measure; exact: boolean } | null {
-  if (!list?.length || !Number.isFinite(angle)) return null;
-  let best = list[0];
-  for (const x of list) if (Math.abs(x.angle - angle) < Math.abs(best.angle - angle)) best = x;
-  return { m: best, exact: Math.abs(best.angle - angle) <= 0.5 };
+export type MeasurePick =
+  | { m: Measure; exact: boolean }
+  | { m: null; reason: 'noSet' | 'noAngle' | 'blocked'; near?: number };
+
+/**
+ * Измерение для лампы с углом `angle` и набором комплектующих `acc`: только того же набора; тот же угол (±0,5°)
+ * или ближайший — если в каталоге (и среди ламп таблицы) нет лампы того же цоколя с углом строго между ними.
+ */
+export function pickMeasure(list: Measure[] | undefined, angle: number, acc = '', lampAngles: number[] = []): MeasurePick {
+  const same = (list ?? []).filter((x) => x.accKey === acc);
+  if (!same.length) return { m: null, reason: 'noSet' };
+  if (!Number.isFinite(angle)) return { m: null, reason: 'noAngle' };
+  let best = same[0];
+  for (const x of same) if (Math.abs(x.angle - angle) < Math.abs(best.angle - angle)) best = x;
+  if (Math.abs(best.angle - angle) <= 0.5) return { m: best, exact: true };
+  const lo = Math.min(best.angle, angle) + 0.5;
+  const hi = Math.max(best.angle, angle) - 0.5;
+  if (lampAngles.some((c) => c > lo && c < hi)) return { m: null, reason: 'blocked', near: best.angle };
+  return { m: best, exact: false };
 }
 
 /** Общие поля группы (наследуются от первой строки). */
@@ -93,7 +122,7 @@ export const LIGHT_COLUMNS: ImportColumn[] = [
   'CRI',
   'Power',
   'LampBeamAngle',
-  'LOR',
+  'LightOutputRatio',
 ];
 /** Поля строки лампы, которые берутся из каталога ламп. */
 export const CATALOG_COLUMNS: ImportColumn[] = ['LampType', 'CCT', 'CRI', 'Power', 'LampBeamAngle', 'NumberOfLamps', 'NumberOfLampSets'];
@@ -172,7 +201,7 @@ function parallel(t: ImportTable) {
   return {
     files: t.files ?? Array(n).fill(''),
     unlinked: t.unlinked ?? Array.from({ length: n }, () => [] as string[]),
-    diverged: t.diverged ?? Array.from({ length: n }, () => [] as string[]),
+    diverged: t.diverged ?? Array.from({ length: n }, () => ({}) as Record<string, string>),
   };
 }
 
@@ -184,7 +213,7 @@ export function reorderRows(t: ImportTable, order: number[]): ImportTable {
     rows: order.map((i) => t.rows[i]),
     files: order.map((i) => p.files[i] ?? ''),
     unlinked: order.map((i) => p.unlinked[i] ?? []),
-    diverged: order.map((i) => p.diverged[i] ?? []),
+    diverged: order.map((i) => p.diverged[i] ?? {}),
   };
 }
 
@@ -197,7 +226,7 @@ export function insertRows(t: ImportTable, atRow: number, rows: string[][], file
     rows: ins(t.rows, rows),
     files: ins(p.files, files),
     unlinked: ins(p.unlinked, rows.map(() => [] as string[])),
-    diverged: ins(p.diverged, rows.map(() => [] as string[])),
+    diverged: ins(p.diverged, rows.map(() => ({}) as Record<string, string>)),
   };
 }
 
@@ -206,15 +235,47 @@ export function filterRows(t: ImportTable, keep: (i: number) => boolean): Import
   return reorderRows(t, t.rows.map((_, i) => i).filter(keep));
 }
 
+/** Порядок строк внутри группы по умолчанию: без комплектации и режима, только режим, затем по комплектации и режиму. */
+export function rowOrderCmp(x: ArticleParts, y: ArticleParts): number {
+  const rank = (a: ArticleParts) => (a.parts.length ? 2 : a.mode ? 1 : 0);
+  return rank(x) - rank(y) || natCmp(partsText(x.parts), partsText(y.parts)) || natCmp(x.mode, y.mode);
+}
+
 /**
- * Строки одной группы — подряд (на месте первой строки группы); первая строка группы — без комплектации
- * и режима, если такая есть. Порядок групп и строк внутри группы иначе сохраняется.
+ * Порядок по умолчанию (v0.34): группы — по базовому артикулу (естественное сравнение), строки одной группы —
+ * подряд: первая без комплектации и режима, затем только с режимом, затем по комплектации, при равной — по режиму.
+ * `keepGroups` — порядок групп не менять (только строки внутри групп).
  */
-export function sortGroups(t: ImportTable): ImportTable {
+export function sortGroups(t: ImportTable, keepGroups = false): ImportTable {
   const groups = new Map<string, number[]>();
   const order: string[] = [];
   t.rows.forEach((_, r) => {
-    const k = groupKey(t, r) || `\u0000${r}`;
+    const k = groupKey(t, r) || `\uffff${r}`;
+    if (!groups.has(k)) {
+      groups.set(k, []);
+      order.push(k);
+    }
+    groups.get(k)!.push(r);
+  });
+  if (!keepGroups) order.sort((a, b) => (a.startsWith('\uffff') || b.startsWith('\uffff') ? 0 : natCmp(a, b)));
+  const idx: number[] = [];
+  for (const k of order) {
+    const rs = [...groups.get(k)!];
+    rs.sort((x, y) => rowOrderCmp(articleOf(t, x), articleOf(t, y)) || x - y);
+    idx.push(...rs);
+  }
+  return idx.every((v, i) => v === i) ? t : reorderRows(t, idx);
+}
+
+/**
+ * Только собрать группы: строки группы — подряд на месте её первой строки, в прежнем порядке; строка без
+ * комплектации и режима — первой. Порядок групп и строк иначе сохраняется (загруженная таблица).
+ */
+export function gatherGroups(t: ImportTable): ImportTable {
+  const groups = new Map<string, number[]>();
+  const order: string[] = [];
+  t.rows.forEach((_, r) => {
+    const k = groupKey(t, r) || `\uffff${r}`;
     if (!groups.has(k)) {
       groups.set(k, []);
       order.push(k);
@@ -231,6 +292,16 @@ export function sortGroups(t: ImportTable): ImportTable {
     idx.push(...(plain != null ? [plain, ...rs.filter((r) => r !== plain)] : rs));
   }
   return idx.every((v, i) => v === i) ? t : reorderRows(t, idx);
+}
+
+/** Строки одной группы (где бы они ни стояли) — по порядку по умолчанию, на местах строк этой группы. */
+export function sortOneGroup(t: ImportTable, key: string): ImportTable {
+  const pos = t.rows.map((_, r) => r).filter((r) => groupKey(t, r) === key);
+  const sorted = [...pos].sort((x, y) => rowOrderCmp(articleOf(t, x), articleOf(t, y)) || x - y);
+  if (sorted.every((v, i) => v === pos[i])) return t;
+  const order = t.rows.map((_, r) => r);
+  pos.forEach((p, i) => (order[p] = sorted[i]));
+  return reorderRows(t, order);
 }
 
 /** Последняя строка группы строки r. */
@@ -326,65 +397,174 @@ const fmt = (v: number, d: number) => (Number.isFinite(v) ? String(Number(v.toFi
 /** КПД измерения (доля, 0…1) — по ключу файла; нет — null. */
 export type LorOf = (key: string) => number | null;
 
-/**
- * Значения строки лампы из каталога и КПД измерения: тип, CCT, CRI, мощность, угол, поток светильника.
- * Ячейка КПД, если уже задана, остаётся (её правят руками) — от неё считается поток.
- */
-export function lampCells(t: ImportTable, r: number, cat: CatalogLamp[] | null, measures: Map<string, Measure[]>, lorOf: LorOf): ImportTable {
+/** Цветовая температура из каталога: число (с «K» или без); RGB, MIX и т. п. — пусто. */
+export function cctFromCatalog(s: string): string {
+  const v = s.trim().replace(/\s*k$/i, '').replace(',', '.');
+  return /^\d+(\.\d+)?$/.test(v) ? v : '';
+}
+
+/** Лампа строки — часть комплектации, равная LampType (или первая часть); остальное — комплектующие. */
+export function lampOf(t: ImportTable, r: number): { lamp: string; acc: string[] } {
   const a = articleOf(t, r);
-  const lamp = findLamp(cat, a.parts[0] ?? '');
-  if (!lamp) return t;
+  const lt = lc(get(t, r, 'LampType'));
+  let i = a.parts.findIndex((p) => lc(p) === lt);
+  if (i < 0) i = 0;
+  return { lamp: a.parts[i] ?? '', acc: a.parts.filter((_, j) => j !== i) };
+}
+
+/** То же, но лампа — часть, которая есть в каталоге (если каталог есть). */
+function lampOfCat(t: ImportTable, r: number, cat: CatalogLamp[] | null | undefined): { lamp: string; acc: string[] } {
+  const a = articleOf(t, r);
+  const i = cat ? a.parts.findIndex((p) => findLamp(cat, p)) : -1;
+  return i < 0 ? lampOf(t, r) : { lamp: a.parts[i], acc: a.parts.filter((_, j) => j !== i) };
+}
+
+/** Углы ламп цоколя: из каталога и из строк ламп таблицы — для проверки «между углами нет другой лампы». */
+export function lampAngles(t: ImportTable, cat: CatalogLamp[] | null | undefined): Map<string, number[]> {
+  const m = new Map<string, Set<number>>();
+  const add = (socket: string, a: number) => {
+    if (!socket || !Number.isFinite(a)) return;
+    const k = lc(socket);
+    if (!m.has(k)) m.set(k, new Set());
+    m.get(k)!.add(a);
+  };
+  for (const l of cat ?? []) if (l.angle != null) add(l.socket, l.angle);
+  const heads = groupHeads(t);
+  t.rows.forEach((_, r) => {
+    if (rowKind(t, r, heads) === 'lamp') add(get(t, r, 'LampSocket'), numOf(get(t, r, 'LampBeamAngle')));
+  });
+  return new Map([...m].map(([k, v]) => [k, [...v].sort((a, b) => a - b)]));
+}
+
+/** Измерение для строки лампы. */
+export function measureFor(t: ImportTable, r: number, measures: Map<string, Measure[]>, angles: Map<string, number[]>, angle?: number): MeasurePick {
+  const a = articleOf(t, r);
+  const { acc } = lampOf(t, r);
+  const ang = angle ?? numOf(get(t, r, 'LampBeamAngle'));
+  return pickMeasure(measures.get(lc(a.base)), ang, accKey(acc), angles.get(lc(get(t, r, 'LampSocket'))) ?? []);
+}
+
+/**
+ * Значения строки лампы: из каталога — тип, CCT (число, иначе пусто), CRI, мощность, угол; КПД — из измерения,
+ * если ячейка пуста (её правят руками); поток светильника = поток лампы × КПД (только при лампе из каталога).
+ */
+export function lampCells(t: ImportTable, r: number, cat: CatalogLamp[] | null, measures: Map<string, Measure[]>, lorOf: LorOf, angles = lampAngles(t, cat)): ImportTable {
+  const { lamp: lampArt } = lampOfCat(t, r, cat);
+  const lamp = findLamp(cat, lampArt);
   const row = [...t.rows[r]];
   const put = (c: ImportColumn, v: string) => {
     const i = at(t, c);
     if (i >= 0) row[i] = v;
   };
-  put('LampType', lamp.article);
-  put('CCT', lamp.cct);
-  put('CRI', lamp.cri);
-  put('Power', lamp.watts != null ? fmt(lamp.watts, 2) : '');
-  put('LampBeamAngle', lamp.angle != null ? fmt(lamp.angle, 1) : '');
-  put('NumberOfLamps', '1');
-  put('NumberOfLampSets', '1');
-  let lor = numOf(get(t, r, 'LOR'));
-  if (!(lor > 0)) {
-    const pm = pickMeasure(measures.get(lc(a.base)), lamp.angle ?? NaN);
-    const v = pm ? lorOf(pm.m.key) : null;
-    lor = v ?? NaN;
-    put('LOR', v != null ? fmt(v, 3) : '');
+  if (lamp) {
+    put('LampType', lamp.article);
+    put('CCT', cctFromCatalog(lamp.cct));
+    put('CRI', lamp.cri);
+    put('Power', lamp.watts != null ? fmt(lamp.watts, 2) : '');
+    put('LampBeamAngle', lamp.angle != null ? fmt(lamp.angle, 1) : '');
+    put('NumberOfLamps', '1');
+    put('NumberOfLampSets', '1');
   }
-  put('LuminousFlux', lor > 0 && lamp.flux > 0 ? fmt(lamp.flux * lor, 1) : '');
+  let lor = numOf(get(t, r, 'LightOutputRatio'));
+  if (!(lor > 0)) {
+    const tt = { ...t, rows: t.rows.map((x, i) => (i === r ? row : x)) };
+    const pm = measureFor(tt, r, measures, angles);
+    const v = pm.m ? lorOf(pm.m.key) : null;
+    lor = v ?? NaN;
+    put('LightOutputRatio', v != null ? fmt(v, 3) : '');
+  }
+  if (lamp) put('LuminousFlux', lor > 0 && lamp.flux > 0 ? fmt(lamp.flux * lor, 1) : '');
+  if (row.every((v, i) => v === t.rows[r][i])) return t;
   return { ...t, rows: t.rows.map((x, i) => (i === r ? row : x)) };
 }
 
+/** Строки ламп всех групп — из каталога и измерений (см. lampCells). */
+export function refreshLamps(t0: ImportTable, cat: CatalogLamp[] | null, measures: Map<string, Measure[]>, lorOf: LorOf): ImportTable {
+  let t = t0;
+  const heads = groupHeads(t);
+  const angles = lampAngles(t, cat);
+  t.rows.forEach((_, r) => {
+    if (rowKind(t, r, heads) === 'lamp') t = lampCells(t, r, cat, measures, lorOf, angles);
+  });
+  return t;
+}
+
 /**
- * «Подставить лампы»: для каждого светильника под лампу — по строке на каждую лампу того же цоколя из каталога
- * (которой ещё нет в группе); существующие строки ламп обновляются из каталога.
+ * «Подставить лампы»: для каждого светильника под лампу — строка на каждую пару «лампа того же цоколя из каталога ×
+ * набор комплектующих, для которого есть измерения» (которой ещё нет в группе): «<артикул> + <лампа> + <комплектующие>».
+ * Строки ламп обновляются из каталога; порядок строк — по умолчанию.
  */
 export function substituteLamps(t0: ImportTable, cat: CatalogLamp[], measures: Map<string, Measure[]>, lorOf: LorOf): { table: ImportTable; added: number } {
-  let t = sortGroups(t0);
+  let t = t0;
   let added = 0;
-  for (let r = 0; r < t.rows.length; r++) {
-    const heads = groupHeads(t);
-    if (rowKind(t, r, heads) !== 'lampHead') continue;
+  const heads = groupHeads(t);
+  const art = at(t, 'LuminaireNumber');
+  const newRows: string[][] = [];
+  t.rows.forEach((_, r) => {
+    if (rowKind(t, r, heads) !== 'lampHead') return;
     const socket = lc(get(t, r, 'LampSocket'));
-    const end = groupEnd(t, r);
-    const have = new Set<string>();
-    for (let i = r + 1; i <= end; i++) {
-      const p = articleOf(t, i).parts[0];
-      if (p) have.add(lc(p));
-    }
     const base = articleOf(t, r).base;
-    const fresh = cat.filter((l) => lc(l.socket) === socket && !have.has(lc(l.article)));
-    if (fresh.length) {
-      const art = at(t, 'LuminaireNumber');
-      const rows = fresh.map((l) => t.rows[r].map((v, j) => (j === art ? joinArticle({ base, parts: [l.article], mode: '' }) : v)));
-      t = insertRows(t, end + 1, rows);
-      added += rows.length;
+    const have = new Set<string>();
+    t.rows.forEach((_, i) => {
+      if (i === r || heads[i] !== r) return;
+      const l = lampOfCat(t, i, cat);
+      have.add(`${lc(l.lamp)}|${accKey(l.acc)}`);
+    });
+    // наборы комплектующих — по измерениям светильника (без комплектующих — тоже набор)
+    const sets = new Map<string, string[]>();
+    for (const m of measures.get(lc(base)) ?? []) if (!sets.has(m.accKey)) sets.set(m.accKey, m.acc);
+    if (!sets.size) sets.set('', []);
+    for (const l of cat) {
+      if (lc(l.socket) !== socket) continue;
+      for (const [k, acc] of sets) {
+        if (have.has(`${lc(l.article)}|${k}`)) continue;
+        have.add(`${lc(l.article)}|${k}`);
+        const row = t.rows[r].map((v, j) => (j === art ? joinArticle({ base, parts: [l.article, ...acc], mode: '' }) : v));
+        const lt = at(t, 'LampType');
+        if (lt >= 0) row[lt] = l.article;
+        newRows.push(row);
+        added++;
+      }
     }
-    const last = groupEnd(t, r);
-    for (let i = r + 1; i <= last; i++) t = lampCells(t, i, cat, measures, lorOf);
-    r = last;
-  }
-  return { table: renumber(syncGroups(t)), added };
+  });
+  if (newRows.length) t = insertRows(t, t.rows.length, newRows);
+  t = sortGroups(t, true);
+  t = refreshLamps(syncGroups(t), cat, measures, lorOf);
+  return { table: renumber(t), added };
+}
+
+// ——— общие исправления из списка проблем (v0.34)
+
+/** «Отвязать»: общие поля, расходившиеся в файлах, — значения файлов, ячейки отвязаны от первой строки. */
+export function unlinkDiverged(t: ImportTable, rows: number[]): ImportTable {
+  const set = new Set(rows);
+  const unlinked = t.rows.map((_, r) => [...(t.unlinked?.[r] ?? [])]);
+  const diverged = t.rows.map((_, r) => ({ ...(t.diverged?.[r] ?? {}) }));
+  const out = t.rows.map((row, r) => {
+    if (!set.has(r)) return row;
+    const d = diverged[r];
+    const next = [...row];
+    for (const [c, v] of Object.entries(d)) {
+      const i = at(t, c);
+      if (i >= 0) next[i] = v;
+      if (!unlinked[r].includes(c)) unlinked[r].push(c);
+    }
+    diverged[r] = {};
+    return next;
+  });
+  return { ...t, rows: out, unlinked, diverged };
+}
+
+/** «Принять первую строку»: убрать предупреждение о расхождении. */
+export function acceptDiverged(t: ImportTable, rows: number[]): ImportTable {
+  const set = new Set(rows);
+  return { ...t, diverged: t.rows.map((_, r) => (set.has(r) ? {} : { ...(t.diverged?.[r] ?? {}) })) };
+}
+
+/** Записать значение колонки в строки (напр. пустой КПД — снова из измерения). */
+export function setColumn(t: ImportTable, rows: number[], col: ImportColumn, v: string): ImportTable {
+  const i = at(t, col);
+  if (i < 0) return t;
+  const set = new Set(rows);
+  return { ...t, rows: t.rows.map((row, r) => (set.has(r) ? row.map((x, j) => (j === i ? v : x)) : row)) };
 }
