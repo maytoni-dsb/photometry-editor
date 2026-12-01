@@ -652,7 +652,7 @@
     "undo": "Rückgängig (Strg+Z)",
     "redo": "Wiederholen (Strg+Y)",
     "newTable": "Neue Tabelle",
-    "saveTable": "Tabelle speichern",
+    "saveTable": "Tabelle speichern (Format im Speicherdialog: Excel .xlsx oder CSV)",
     "all": "Alle {{n}}",
     "warnings": "Nur Warnungen",
     "errors": "Nur Fehler",
@@ -695,7 +695,9 @@
       "lorMismatch": "Lampen mit {{angle}}° haben unterschiedlichen LOR: {{list}} — muss einer sein",
       "needSocket": "Es gibt Messungen „~ Winkel“ — Sockel angeben, das ist eine Leuchte für Lampe",
       "noMeasureSet": "Keine Messung „~ Winkel“ für die Ausstattung „{{acc}}“ — Datei „<Artikel> ~ <Winkel> + {{acc}}“ nötig",
-      "noMeasureAngle": "Keine Messung bei {{want}}°: die nächste ({{near}}°) gehört zu einer anderen Lampe desselben Sockels"
+      "noMeasureAngle": "Keine Messung bei {{want}}°: die nächste ({{near}}°) gehört zu einer anderen Lampe desselben Sockels",
+      "badMaxDir": "MaxDirection ist 0 (C0) oder 90 (C90), jetzt „{{v}}“",
+      "maxOffQuadrant": "Lichtstärkemaximum bei C{{c}}° — gedreht nach der nächsten Ebene C{{q}}° → C{{to}}°"
     },
     "paste": "In ausgewählte Zellen einfügen (Strg+V)",
     "pasteDenied": "Der Browser hat den Zugriff auf die Zwischenablage verweigert — Strg+V drücken",
@@ -763,7 +765,8 @@
         "watts": "Leistung, W",
         "angle": "Winkel"
       },
-      "shown": "angezeigt: {{n}}"
+      "shown": "angezeigt: {{n}}",
+      "loadedHint": "Lampenkatalog: {{name}} · {{n}} Lampen. Klick — anderen laden"
     },
     "sortHint": "Klick — sortieren ▲ / ▼ / Standard",
     "filterPh": "Filter",
@@ -775,7 +778,7 @@
       "Mode": "Modus nach „ @ “: umschaltbare Farbtemperatur oder Ausstrahlwinkel",
       "LuminaireName": "Leuchtenname. Gemeinsam für die Gruppe",
       "TypeIndicator": "EULUMDAT-Typ (Ityp): 1 — punktförmig rotationssymmetrisch, 2 — linear, 3 — punktförmig. Leer — nach Abmessungen",
-      "SymmetryIndicator": "Symmetrierung: 0 — keine, 1 — rotationssymmetrisch, 2 — C0–C180, 3 — C90–C270, 4 — beide Ebenen",
+      "SymmetryIndicator": "Symmetrierung (LDT-Isym-Codes): 0 — keine, 1 — rotationssymmetrisch, 2 — C0–C180, 3 — C90–C270, 4 — beide Ebenen",
       "LuminaireLength": "Gehäuselänge, m (entlang C90)",
       "LuminaireWidth": "Gehäusebreite, m (0 — rund)",
       "LuminaireHeight": "Gehäusehöhe, m",
@@ -791,7 +794,8 @@
       "CCT": "Farbtemperatur, K",
       "CRI": "Farbwiedergabeindex",
       "Power": "Leistung der Bestückung, W",
-      "LampNumber": "Lampenartikel"
+      "LampNumber": "Lampenartikel",
+      "MaxDirection": "Wohin das Lichtstärkemaximum drehen (in 90°-Schritten vor der Symmetrierung; Gehäuse dreht mit): 0 — nach C0 (+X), Wandfluter; 90 — nach C90 (+Y), Straßenleuchten. Leer — nicht drehen"
     },
     "grp": {
       "lamps": "Lampen: {{n}}",
@@ -837,7 +841,29 @@
       "noArticle": "Kein Artikel",
       "cctNeeded": "Farbtemperaturen fehlen",
       "cctRepeat": "Farbtemperaturen wiederholen sich",
-      "badSets": "Ungültige Anzahl der Bestückungen"
+      "badSets": "Ungültige Anzahl der Bestückungen",
+      "title": "Probleme",
+      "toggle": "Problemliste ein- / ausblenden",
+      "panel": "Probleme · {{n}}",
+      "badMaxDir": "Ungültiger MaxDirection",
+      "maxOffQuadrant": "Maximum nicht bei C0 / C90 / C180 / C270"
+    },
+    "helpTitle": "Arbeiten mit der Tabelle",
+    "askOnRunShort": "Ordner — beim Start",
+    "enum": {
+      "symmetryindicator": {
+        "none": "— (wie in der Datei)",
+        "0": "keine",
+        "1": "rotationssymmetrisch",
+        "2": "C0–C180",
+        "3": "C90–C270",
+        "4": "beide Ebenen"
+      },
+      "maxdirection": {
+        "none": "— (nicht drehen)",
+        "0": "Maximum nach C0 (+X)",
+        "90": "Maximum nach C90 (+Y)"
+      }
     }
   },
   "user": {

@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { getIesDims, setIesDims } from '../user';
 import type { IesDims } from '../../core/index';
 
-export function IesDimsToggle({ disabled = false }: { disabled?: boolean }) {
+export function IesDimsToggle({ disabled = false, compact = false }: { disabled?: boolean; compact?: boolean }) {
   const { t } = useTranslation();
   const [v, setV] = useState<IesDims>(getIesDims);
   const set = (d: IesDims) => {
@@ -15,8 +15,8 @@ export function IesDimsToggle({ disabled = false }: { disabled?: boolean }) {
     setIesDims(d);
   };
   return (
-    <span className="iesdims" title={t('iesDims.hint')}>
-      <span className="iesdims-l">{t('iesDims.label')}</span>
+    <span className="iesdims" title={compact ? `${t('iesDims.label')}. ${t('iesDims.hint')}` : t('iesDims.hint')}>
+      {!compact && <span className="iesdims-l">{t('iesDims.label')}</span>}
       <span className="seg small" role="group" aria-label={t('iesDims.label')}>
         {(['housing', 'luminous'] as const).map((d) => (
           <button key={d} className={v === d ? 'on' : ''} aria-pressed={v === d} disabled={disabled} onClick={() => set(d)}>

@@ -8,6 +8,8 @@ import {
   groupIndex,
   groupSources,
   lorOfGroups,
+  maxPlane,
+  maxRotation,
   measuresOf,
   mergeTable,
   planTable,
@@ -192,6 +194,37 @@ describe('v0.34', () => {
     expect(cell(t, 2, 'LightOutputRatio')).toBe('0.6');
     expect(cell(t, 2, 'LuminousFlux')).toBe('240');
     expect(cell(t, 3, 'CCT')).toBe('');
+  });
+});
+
+describe('v0.35: направление максимума', () => {
+  // волвошер: максимум в плоскости C180 (наклон 40°), длинный корпус вдоль X
+  const ww = (c: number, g: number) => (g <= 90 ? (100 + 80 * Math.cos(((c - 180) * Math.PI) / 180)) * Math.exp(-(((g - 40) / 25) ** 2)) : 0);
+  it('плоскость максимума и поворот кратно 90°', () => {
+    const p = makeC(ww, { cStep: 15, gStep: 5 });
+    expect(maxPlane(p)).toMatchObject({ c: 180, q: 180, off: 0 });
+    expect(maxRotation(p, '0')).toBe(180);
+    expect(maxRotation(p, '90')).toBe(270);
+    expect(maxRotation(p, '')).toBe(0);
+    const ax = makeC((_c, g) => Math.cos((g * Math.PI) / 180), { symmetry: 'axial' });
+    expect(maxRotation(ax, '0')).toBe(0);
+  });
+
+  it('applyRow: поворот до симметрирования, корпус — вместе со светом', () => {
+    const p = makeC(ww, { cStep: 15, gStep: 5 });
+    p.luminaire = { shape: 'rect', length: 1000, width: 100, height: 50 };
+    const t = tableFromCells([
+      ['LuminaireNumber', 'LuminousFlux', 'MaxDirection', 'SymmetryIndicator', 'LuminaireLength', 'LuminaireWidth'],
+      ['WW', '1000', '90', '3', '1', '0.1'],
+    ]);
+    const q = applyRow(p, t, 0, 0).photometry;
+    expect(maxPlane(q)?.q).toBe(90);
+    expect(q.luminaire.length).toBeCloseTo(100, 6);
+    expect(q.luminaire.width).toBeCloseTo(1000, 6);
+    const plans = planTable(t, new Map([['ww', { ldt: 'WW.ldt' }]]), null, () => makeC((c, g) => ww(c - 20, g), { cStep: 5, gStep: 5 }));
+    expect(plans[0].messages.map((m) => m.code)).toContain('maxOffQuadrant');
+    const bad = tableFromCells([['LuminaireNumber', 'LuminousFlux', 'MaxDirection'], ['WW', '1000', '45']]);
+    expect(planTable(bad, new Map([['ww', { ldt: 'WW.ldt' }]]))[0].messages.map((m) => m.code)).toContain('badMaxDir');
   });
 });
 

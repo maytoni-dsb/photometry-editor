@@ -110,6 +110,7 @@ export const COMMON_COLUMNS: ImportColumn[] = [
   'LEOwidth',
   'TypeIndicator',
   'LampSocket',
+  'MaxDirection',
 ];
 /** Поля, которые не имеют смысла у светильника под лампу (первая строка ламповой группы): пустые. */
 export const LIGHT_COLUMNS: ImportColumn[] = [

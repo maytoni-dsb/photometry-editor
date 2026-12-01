@@ -58,6 +58,8 @@ export const IMPORT_COLUMNS = [
   'LampSocket',
   'LampBeamAngle',
   'LightOutputRatio',
+  // v0.35: направление максимума силы света (0 — C0, 90 — C90), поворот кратно 90° до симметрирования
+  'MaxDirection',
 ] as const;
 export type ImportColumn = (typeof IMPORT_COLUMNS)[number];
 
@@ -181,12 +183,15 @@ function perSet(s: string, n: number): string[] | null {
 
 /** Контекст проверки: первые строки групп и измерения ламповых светильников. */
 export interface PlanCtx {
+  /** Фотометрия исходника по ключу — для проверки направления максимума (необязательно). */
+  photometryOf?: (key: string) => Photometry | undefined;
   heads: number[];
   measures: Map<string, Measure[]>;
   /** Углы ламп по цоколю (каталог + строки ламп) — для подбора ближайшего измерения. */
   angles: Map<string, number[]>;
 }
-export const planCtx = (t: ImportTable, sources: SourceIndex, catalog?: CatalogLamp[] | null): PlanCtx => ({
+export const planCtx = (t: ImportTable, sources: SourceIndex, catalog?: CatalogLamp[] | null, photometryOf?: (key: string) => Photometry | undefined): PlanCtx => ({
+  photometryOf,
   heads: groupHeads(t),
   measures: measureIndex(sources.keys()),
   angles: lampAngles(t, catalog),
@@ -276,6 +281,18 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
     else plan.symmetry = SYM[s];
   }
 
+  // направление максимума: 0 (C0) или 90 (C90); поворот кратно 90°
+  const mdS = g('MaxDirection');
+  if (mdS !== '') {
+    const md = num(mdS);
+    if (md !== 0 && md !== 90) err('badMaxDir', 'MaxDirection', { v: mdS });
+    else if (plan.sourceKey && ctx.photometryOf) {
+      const src = ctx.photometryOf(plan.sourceKey);
+      const mx = src && src.photometryType === 'C' ? maxPlane(src) : null;
+      if (mx && mx.off > 5) warn('maxOffQuadrant', 'MaxDirection', { c: Math.round(mx.c), q: mx.q, to: md });
+    }
+  }
+
   // комплекты
   const setsS = g('NumberOfLampSets');
   let n = 1;
@@ -319,8 +336,13 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
  * Проверка всей таблицы: повторы артикулов — у второй и следующих строк ошибка (одинаковые имена файлов);
  * лампы одного светильника с одним углом обязаны иметь одинаковый КПД.
  */
-export function planTable(t: ImportTable, sources: SourceIndex, catalog?: CatalogLamp[] | null): RowPlan[] {
-  const ctx = planCtx(t, sources, catalog);
+export function planTable(
+  t: ImportTable,
+  sources: SourceIndex,
+  catalog?: CatalogLamp[] | null,
+  photometryOf?: (key: string) => Photometry | undefined,
+): RowPlan[] {
+  const ctx = planCtx(t, sources, catalog, photometryOf);
   const plans = t.rows.map((_, i) => planRow(t, i, sources, ctx));
   const bad = (p: RowPlan, code: string, col: ImportColumn, params: RowMessage['params']) => {
     p.messages.push({ level: 'error', code, col, params });
@@ -359,6 +381,41 @@ function dims(lengthM: string, widthM: string, heightM: string, prev: Photometry
 }
 
 /**
+ * Плоскость максимума силы света (γ > 0,5°): C, ближайший квадрант (0 / 90 / 180 / 270) и отклонение от него.
+ * Осевая симметрия или «обе плоскости» — направления нет (null).
+ */
+export function maxPlane(p: Photometry): { c: number; q: number; off: number } | null {
+  if (p.photometryType !== 'C' || p.symmetry === 'axial' || p.symmetry === 'quadrant') return null;
+  let best = -1;
+  let bc = 0;
+  p.hAngles.forEach((c, i) =>
+    p.vAngles.forEach((gm, j) => {
+      if (gm <= 0.5 || gm >= 179.5) return;
+      const v = p.candela[i]?.[j] ?? 0;
+      if (v > best + 1e-9) {
+        best = v;
+        bc = c;
+      }
+    }),
+  );
+  if (best <= 0) return null;
+  const c = ((bc % 360) + 360) % 360;
+  const q = (Math.round(c / 90) * 90) % 360;
+  const off = Math.min(Math.abs(c - q), 360 - Math.abs(c - q));
+  return { c, q, off };
+}
+
+/** Угол поворота вокруг Z (0 / 90 / 180 / 270) по MaxDirection; 0 — не поворачивать. */
+export function maxRotation(p: Photometry, md: string): number {
+  if (md.trim() === '') return 0;
+  const to = num(md);
+  if (to !== 0 && to !== 90) return 0;
+  const mx = maxPlane(p);
+  if (!mx) return 0;
+  return (((to - mx.q) % 360) + 360) % 360;
+}
+
+/**
  * Файл для комплекта set строки: симметрия → нормировка (поток светильника = поток из таблицы,
  * т. е. 1000 лм в кд/клм × Φ) → поля из таблицы.
  */
@@ -369,6 +426,13 @@ export function applyRow(p0: Photometry, t: ImportTable, row: number, set: numbe
   const pick = (c: ImportColumn) => (perSet(g(c), n) ?? [])[set] ?? '';
   const issues: Issue[] = [];
   let p = p0;
+  // поворот кратно 90°: плоскость максимума силы света → C0 или C90 (до симметрирования); корпус — вместе со светом
+  const rot = maxRotation(p, g('MaxDirection'));
+  if (rot) {
+    const r = applyOp(p, { op: 'rotate', axis: 'z', angle: rot });
+    p = r.photometry;
+    issues.push(...r.issues);
+  }
   if (plan.symmetry && p.photometryType === 'C') {
     const r = applyOp(p, { op: 'symmetrize', symmetry: plan.symmetry });
     p = r.photometry;
@@ -388,6 +452,12 @@ export function applyRow(p0: Photometry, t: ImportTable, row: number, set: numbe
   q.luminaire = dims(g('LuminaireLength'), g('LuminaireWidth'), g('LuminaireHeight'), q.luminaire);
   const lum = dims(g('LEOlength'), g('LEOwidth'), '', q.luminous);
   q.luminous = { ...lum, height: q.luminous.height };
+  if (rot === 90 || rot === 270) {
+    // поворот на 90° / 270°: длина ↔ ширина (у прямоугольных; круглые не меняются)
+    const swap = (d: Photometry['luminaire']) => (d.shape === 'rect' ? { ...d, length: d.width, width: d.length } : d);
+    q.luminaire = swap(q.luminaire);
+    q.luminous = swap(q.luminous);
+  }
 
   const countS = pick('NumberOfLamps');
   const count = countS === '' ? (q.lamps[0]?.count ?? 1) : Math.round(num(countS));

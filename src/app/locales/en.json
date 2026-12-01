@@ -652,7 +652,7 @@
     "undo": "Undo (Ctrl+Z)",
     "redo": "Redo (Ctrl+Y)",
     "newTable": "New table",
-    "saveTable": "Save table",
+    "saveTable": "Save table (format in the save dialog: Excel .xlsx or CSV)",
     "all": "All {{n}}",
     "warnings": "Warnings only",
     "errors": "Errors only",
@@ -695,7 +695,9 @@
       "lorMismatch": "Lamps at {{angle}}° have different LOR: {{list}} — must be one value",
       "needSocket": "There are “~ angle” measurements — set the socket, this is a luminaire for a lamp",
       "noMeasureSet": "No “~ angle” measurement for accessories “{{acc}}” — a file “<article> ~ <angle> + {{acc}}” is needed",
-      "noMeasureAngle": "No measurement at {{want}}°: the nearest ({{near}}°) belongs to another lamp of the same socket"
+      "noMeasureAngle": "No measurement at {{want}}°: the nearest ({{near}}°) belongs to another lamp of the same socket",
+      "badMaxDir": "MaxDirection is 0 (C0) or 90 (C90), now “{{v}}”",
+      "maxOffQuadrant": "Intensity maximum at C{{c}}° — rotated by the nearest plane C{{q}}° → C{{to}}°"
     },
     "paste": "Paste into selected cells (Ctrl+V)",
     "pasteDenied": "The browser did not allow reading the clipboard — press Ctrl+V",
@@ -763,7 +765,8 @@
         "watts": "Power, W",
         "angle": "Angle"
       },
-      "shown": "shown: {{n}}"
+      "shown": "shown: {{n}}",
+      "loadedHint": "Lamp catalogue: {{name}} · {{n}} lamps. Click to load another"
     },
     "sortHint": "Click to sort ▲ / ▼ / default",
     "filterPh": "filter",
@@ -775,7 +778,7 @@
       "Mode": "Mode after “ @ ”: switchable CCT or beam angle",
       "LuminaireName": "Luminaire name. Shared by the group",
       "TypeIndicator": "EULUMDAT type (Ityp): 1 — point, rotationally symmetric, 2 — linear, 3 — point. Empty — by dimensions",
-      "SymmetryIndicator": "Symmetrisation: 0 — none, 1 — rotational, 2 — C0–C180, 3 — C90–C270, 4 — both planes",
+      "SymmetryIndicator": "Symmetrisation (LDT Isym codes): 0 — none, 1 — rotational, 2 — C0–C180, 3 — C90–C270, 4 — both planes",
       "LuminaireLength": "Housing length, m (along C90)",
       "LuminaireWidth": "Housing width, m (0 — round)",
       "LuminaireHeight": "Housing height, m",
@@ -791,7 +794,8 @@
       "CCT": "Colour temperature, K",
       "CRI": "Colour rendering index",
       "Power": "Set power, W",
-      "LampNumber": "Lamp article"
+      "LampNumber": "Lamp article",
+      "MaxDirection": "Where to turn the intensity maximum (rotation in 90° steps before symmetrisation; housing turns with it): 0 — to C0 (+X), wall washers; 90 — to C90 (+Y), road luminaires. Empty — no rotation"
     },
     "grp": {
       "lamps": "lamps: {{n}}",
@@ -837,7 +841,29 @@
       "noArticle": "No article",
       "cctNeeded": "Set CCTs missing",
       "cctRepeat": "Set CCTs repeat",
-      "badSets": "Invalid number of sets"
+      "badSets": "Invalid number of sets",
+      "title": "Problems",
+      "toggle": "Show / hide the problem list",
+      "panel": "Problems · {{n}}",
+      "badMaxDir": "Invalid MaxDirection",
+      "maxOffQuadrant": "Maximum not at C0 / C90 / C180 / C270"
+    },
+    "helpTitle": "How to work with the table",
+    "askOnRunShort": "folder — on run",
+    "enum": {
+      "symmetryindicator": {
+        "none": "— (as in file)",
+        "0": "none",
+        "1": "rotational",
+        "2": "C0–C180",
+        "3": "C90–C270",
+        "4": "both planes"
+      },
+      "maxdirection": {
+        "none": "— (no rotation)",
+        "0": "maximum to C0 (+X)",
+        "90": "maximum to C90 (+Y)"
+      }
     }
   },
   "user": {

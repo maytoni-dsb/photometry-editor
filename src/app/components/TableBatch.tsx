@@ -71,7 +71,7 @@ import {
 } from '../../batch/table-groups';
 import { readXlsx, writeXlsx } from '../../batch/xlsx-read';
 import { canWriteFolders, ensureWrite, pickOutputDir, writeInto } from '../project-folder';
-import { safeFileName, saveFile } from '../save-file';
+import { safeFileName, saveFile, saveFileTypes } from '../save-file';
 import { load, save } from '../storage';
 import type { OpenFile } from '../doc';
 import type { BatchInputFile } from './BatchPanel';
@@ -124,6 +124,7 @@ const SHOW_ORDER = [
   'LuminaireName',
   'TypeIndicator',
   'SymmetryIndicator',
+  'MaxDirection',
   'LuminaireLength',
   'LuminaireWidth',
   'LuminaireHeight',
@@ -144,9 +145,14 @@ const ST_W = 74;
 /** Наборы колонок (v0.34): всегда видны № и состояние, SourceFile, BaseNumber, Accessories, Mode. */
 type ColSet = 'body' | 'led' | 'lamps' | 'all';
 const COL_SETS: Record<Exclude<ColSet, 'all'>, string[]> = {
-  body: ['LuminaireName', 'TypeIndicator', 'LuminaireLength', 'LuminaireWidth', 'LuminaireHeight', 'LEOlength', 'LEOwidth'].map(lc),
-  led: ['LuminaireName', 'SymmetryIndicator', 'NumberOfLampSets', 'NumberOfLamps', 'LuminousFlux', 'CCT', 'CRI', 'Power'].map(lc),
+  body: ['LuminaireName', 'TypeIndicator', 'MaxDirection', 'LuminaireLength', 'LuminaireWidth', 'LuminaireHeight', 'LEOlength', 'LEOwidth'].map(lc),
+  led: ['LuminaireName', 'SymmetryIndicator', 'MaxDirection', 'NumberOfLampSets', 'NumberOfLamps', 'LuminousFlux', 'CCT', 'CRI', 'Power'].map(lc),
   lamps: ['LampSocket', 'LampType', 'LampBeamAngle', 'LightOutputRatio', 'LuminousFlux', 'CCT', 'CRI', 'Power'].map(lc),
+};
+/** Колонки с кодами: в ячейке — код и расшифровка, правка — списком. */
+const ENUMS: Record<string, string[]> = {
+  symmetryindicator: ['', '0', '1', '2', '3', '4'],
+  maxdirection: ['', '0', '90'],
 };
 const SORT_KEY = (v: string) => {
   const n = Number(v.trim().replace(',', '.'));
@@ -207,6 +213,10 @@ const ICONS = {
   right: 'M10 7l5 5-5 5',
   more: 'M6 12h.01M12 12h.01M18 12h.01',
   unlink: 'M9 15l-1.5 1.5a3 3 0 0 1-4.2-4.2L6 9.5M15 9l1.5-1.5a3 3 0 0 1 4.2 4.2L18 14.5M4 4l16 16',
+  expand: 'M7 7l5 5 5-5M7 13l5 5 5-5',
+  collapse: 'M7 11l5-5 5 5M7 17l5-5 5 5',
+  noFilter: 'M4 5h16l-6 7v6l-4 2v-8zM3 3l18 18',
+  help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M12 17h.01',
 };
 const Ico = ({ d, size = 16 }: { d: string; size?: number }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -252,7 +262,6 @@ export function TableBatch({ openFiles, folder }: Props) {
   const [note, setNote] = useState<string | null>(null);
   const [widths, setWidths] = useState<Record<string, number>>(() => load('tbl-widths', {}));
   const [menu, setMenu] = useState<{ x: number; y: number; items: PopItem[] } | null>(null);
-  const [saveKind, setSaveKind] = useState<'xlsx' | 'csv'>('xlsx');
   /** Каталог ламп — только на время работы окна (в браузере не запоминается). */
   const [catalog, setCatalog] = useState<{ name: string; lamps: CatalogLamp[] } | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -267,6 +276,8 @@ export function TableBatch({ openFiles, folder }: Props) {
     setRange(null);
   };
   const [showProblems, setShowProblems] = useState(false);
+  const [probW, setProbW] = useState<number>(() => load('tbl-probw', 320));
+  const [helpAt, setHelpAt] = useState<{ x: number; y: number } | null>(null);
   const [scrollTo, setScrollTo] = useState<{ r: number; col: string } | null>(null);
   const cancelRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -437,18 +448,22 @@ export function TableBatch({ openFiles, folder }: Props) {
     setDirty(true);
   };
 
-  /** Сохранить таблицу (.xlsx или .csv) — без служебной колонки файла, как шаблон ImportData. */
-  const saveTable = async (kind: 'xlsx' | 'csv') => {
+  /** Сохранить таблицу — формат выбирается в окне сохранения (Excel .xlsx по умолчанию или CSV). */
+  const saveTable = async () => {
     if (!table) return;
     try {
-      const name = `${safeFileName(tableName || 'ImportData')}.${kind}`;
-      const r =
-        kind === 'xlsx'
-          ? await saveFile(name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx', () => {
-              const s = tableForSave(table);
-              return writeXlsx(s.cells, { sheetName: 'ImportData', formulas: s.formulas, grey: s.grey });
-            })
-          : await saveFile(name, 'text/csv', 'csv', () => tableToCsv(table));
+      const r = await saveFileTypes(
+        safeFileName(tableName || 'ImportData'),
+        [
+          { ext: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', description: 'Excel' },
+          { ext: 'csv', mime: 'text/csv', description: 'CSV' },
+        ],
+        (ext) => {
+          if (ext === 'csv') return tableToCsv(table);
+          const s = tableForSave(table);
+          return writeXlsx(s.cells, { sheetName: 'ImportData', formulas: s.formulas, grey: s.grey });
+        },
+      );
       if (r) {
         setDirty(false);
         if (typeof r === 'object') setTableName(r.name.replace(/\.(xlsx|csv)$/i, ''));
@@ -480,7 +495,10 @@ export function TableBatch({ openFiles, folder }: Props) {
 
   // ——— проверка строк
   const srcIndex = useMemo(() => (groups ? groupIndex(groups) : new Map()), [groups]);
-  const plans = useMemo(() => (table ? planTable(table, srcIndex, catalog?.lamps) : []), [table, srcIndex, catalog]);
+  const plans = useMemo(
+    () => (table ? planTable(table, srcIndex, catalog?.lamps, (k) => groupPhotometry(groups?.get(k))?.photometry) : []),
+    [table, srcIndex, catalog, groups],
+  );
   const heads = useMemo(() => (table ? groupHeads(table) : []), [table]);
   const counts = useMemo(() => {
     const c = { all: 0, ok: 0, warning: 0, error: 0, base: 0, outputs: 0 };
@@ -1015,7 +1033,6 @@ export function TableBatch({ openFiles, folder }: Props) {
     if (cancelled) setErr(t('batch.cancelled'));
   };
 
-  const focusPlan = focus != null ? plans[focus] : null;
   const running = progress != null;
   const pct = progress ? Math.round((progress.done / Math.max(1, progress.total)) * 100) : 0;
   const selReady = plans.filter((p) => sel.has(p.row) && (p.status === 'ok' || p.status === 'warning')).length;
@@ -1027,21 +1044,30 @@ export function TableBatch({ openFiles, folder }: Props) {
     return [...groups.values()].filter((g) => !parseMeasure(g.base) && !used.has(g.key));
   };
 
-  const saveMenu = (e: RMouseEvent) => {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setMenu({
-      x: r.left,
-      y: r.bottom + 4,
-      items: (['xlsx', 'csv'] as const).map((k) => ({
-        label: t(k === 'xlsx' ? 'tbl.saveXlsx' : 'tbl.saveCsv'),
-        check: saveKind === k,
-        onClick: () => {
-          setSaveKind(k);
-          void saveTable(k);
-        },
-      })),
-    });
+  const startProbResize = (e: RMouseEvent) => {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const w0 = probW;
+    let last = w0;
+    const move = (ev: MouseEvent) => {
+      last = Math.max(200, Math.min(900, Math.round(w0 - (ev.clientX - x0))));
+      setProbW(last);
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      save('tbl-probw', last);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
   };
+
+  // уведомления — на 4 с (ошибки — до закрытия)
+  useEffect(() => {
+    if (!note || err) return;
+    const id = setTimeout(() => setNote(null), 4000);
+    return () => clearTimeout(id);
+  }, [note, err]);
 
   const renderCell = (r: number, col: Col) => {
     if (!table) return null;
@@ -1060,15 +1086,38 @@ export function TableBatch({ openFiles, folder }: Props) {
       const m = art(r).mode;
       return m ? <span className="tmode">{m}</span> : null;
     }
-    return val(r, col);
+    const v = val(r, col);
+    if (ENUMS[col.name] && v !== '' && ENUMS[col.name].includes(String(Number(v)))) {
+      return (
+        <>
+          {v}
+          <span className="tenum"> · {t(`tbl.enum.${col.name}.${Number(v)}`)}</span>
+        </>
+      );
+    }
+    return v;
   };
 
   return (
     <>
       <div className="modal-body tbl-body">
-        <div className="tform">
-          <span className="tlbl">{t('tbl.source')}</span>
-          <span className="tsrc" role="group" aria-label={t('tbl.source')}>
+        <input ref={loadInput} type="file" accept=".xlsx,.csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadOwn(f); }} />
+        <input ref={catInput} type="file" accept=".xlsx,.csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadCatalog(f); }} />
+
+        <div className="ttools">
+          <span
+            className="tsrc"
+            role="group"
+            aria-label={t('tbl.source')}
+            title={
+              reading
+                ? t('tbl.reading', { done: reading.done, total: reading.total })
+                : groups
+                  ? t('tbl.srcSummary', { rows: groups.size, both: [...groups.values()].filter((g) => g.ies && g.ldt).length }) +
+                    (mode === 'folder' && folderGroups?.errors ? ` · ${t('tbl.srcErrors', { n: folderGroups.errors })}` : '')
+                  : t('tbl.source')
+            }
+          >
             <button className={mode === 'open' ? 'on' : ''} aria-pressed={mode === 'open'} disabled={running} onClick={() => setMode('open')}>
               {t('tbl.srcOpen', { n: openFiles.length })}
             </button>
@@ -1076,93 +1125,73 @@ export function TableBatch({ openFiles, folder }: Props) {
               {folder ? t('tbl.srcFolder', { name: folder.name, n: folder.count }) : t('tbl.srcFolderNone')}
             </button>
           </span>
-          <span className="tpath muted tspan3">
-            {reading
-              ? t('tbl.reading', { done: reading.done, total: reading.total })
-              : groups
-                ? t('tbl.srcSummary', { rows: groups.size, both: [...groups.values()].filter((g) => g.ies && g.ldt).length }) +
-                  (mode === 'folder' && folderGroups?.errors ? ` · ${t('tbl.srcErrors', { n: folderGroups.errors })}` : '')
-                : ''}
-          </span>
-
-          <span className="tlbl">{t('tbl.result')}</span>
-          <span className="tpath muted tspan2">{outDir ? t('tbl.inFolder', { name: outDir.name }) : fsa ? t('tbl.askOnRun') : t('tbl.toZip')}</span>
-          <button className="btn tbtn" onClick={() => void otherOutput()} disabled={running || !fsa} title={fsa ? '' : t('tbl.zipOnly')}>{t('tbl.change')}</button>
-          <span className="ttoggles" role="group" aria-label={t('tbl.formats')}>
-            {(['ies', 'ldt'] as const).map((k) => (
-              <button key={k} className={fmt[k] ? 'on' : ''} aria-pressed={fmt[k]} onClick={() => setFmt({ ...fmt, [k]: !fmt[k] })}>{k.toUpperCase()}</button>
-            ))}
-          </span>
-          <span />
-          <span className="tspan2"><IesDimsToggle disabled={!fmt.ies || running} /></span>
-        </div>
-
-        <input ref={loadInput} type="file" accept=".xlsx,.csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadOwn(f); }} />
-        <input ref={catInput} type="file" accept=".xlsx,.csv" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadCatalog(f); }} />
-
-        {err && <p className="error small">{err}</p>}
-        {note && !err && <p className="muted small">{note}</p>}
-
-        <div className="ttools">
+          {reading && <span className="small muted">{t('tbl.reading', { done: reading.done, total: reading.total })}</span>}
+          <span className="tsep" />
           <button className="ib" title={t('tbl.addRow')} aria-label={t('tbl.addRow')} disabled={!table || running} onClick={() => addArticle(focus)}><Ico d={ICONS.addRow} /></button>
           <button className="ib" title={t('tbl.delRows')} aria-label={t('tbl.delRows')} disabled={!table || running || (!sel.size && focus == null)} onClick={() => delRows()}><Ico d={ICONS.delRow} /></button>
-          <span className="tsep" />
           <button className="ib" title={t('tbl.undo')} aria-label={t('tbl.undo')} disabled={!past.length || running} onClick={undo}><Ico d={ICONS.undo} /></button>
           <button className="ib" title={t('tbl.redo')} aria-label={t('tbl.redo')} disabled={!future.length || running} onClick={redo}><Ico d={ICONS.redo} /></button>
-          <span className="tsep" />
           <button className="ib" title={t('tbl.paste')} aria-label={t('tbl.paste')} disabled={!table || !range || running} onClick={() => void pasteButton()}><Ico d={ICONS.paste} /></button>
           <span className="tsep" />
           <button className="ib" title={t('tbl.rebuild')} aria-label={t('tbl.rebuild')} disabled={!groups || running} onClick={rebuild}><Ico d={ICONS.refresh} /></button>
           <button className="ib" title={t('tbl.loadTable')} aria-label={t('tbl.loadTable')} disabled={running} onClick={() => loadInput.current?.click()}><Ico d={ICONS.load} /></button>
-          <span className="tsplit">
-            <button className="ib wide" title={t(saveKind === 'xlsx' ? 'tbl.saveXlsx' : 'tbl.saveCsv')} disabled={!table || running} onClick={() => void saveTable(saveKind)}><Ico d={ICONS.save} /><span>{saveKind}</span></button>
-            <button className="ib tcaret" title={t('tbl.saveFormat')} aria-label={t('tbl.saveFormat')} disabled={!table || running} onClick={saveMenu}><Ico d={ICONS.caret} size={14} /></button>
-          </span>
-          {table && <span className="small muted tname">{tableName}{dirty ? ' •' : ''}</span>}
-          <span className="tsep" />
-          <button className="ib wide" title={t('tbl.cat.loadHint')} disabled={running} onClick={() => catInput.current?.click()}>
-            <Ico d={ICONS.bulb} />
-            <span>{catalog ? t('tbl.cat.name', { name: catalog.name.replace(/\.(xlsx|csv)$/i, ''), n: catalog.lamps.length }) : t('tbl.cat.load')}</span>
+          <button className="ib" title={`${t('tbl.saveTable')} — ${tableName}${dirty ? ' •' : ''}`} aria-label={t('tbl.saveTable')} disabled={!table || running} onClick={() => void saveTable()}>
+            <Ico d={ICONS.save} />
+            {dirty && <span className="tdot" />}
           </button>
-          {catalog && (
+          <span className="tsep" />
+          <button
+            className="ib"
+            title={catalog ? t('tbl.cat.loadedHint', { name: catalog.name, n: catalog.lamps.length }) : t('tbl.cat.loadHint')}
+            aria-label={t('tbl.cat.load')}
+            disabled={running}
+            onClick={() => catInput.current?.click()}
+          >
+            <Ico d={ICONS.bulb} />
+            {catalog && <span className="tdot on" />}
+          </button>
+          <button className="ib" title={t('tbl.cat.open')} aria-label={t('tbl.cat.open')} disabled={!catalog} onClick={() => setCatalogOpen(true)}><Ico d={ICONS.table} /></button>
+          <button className="ib" title={t('tbl.cat.substituteHint')} aria-label={t('tbl.cat.substitute')} disabled={!catalog || !table || running} onClick={substitute}><Ico d={ICONS.plug} /></button>
+          {table && (
             <>
-              <button className="ib" title={t('tbl.cat.open')} aria-label={t('tbl.cat.open')} onClick={() => setCatalogOpen(true)}><Ico d={ICONS.table} /></button>
-              <button className="ib wide" title={t('tbl.cat.substituteHint')} disabled={!table || running} onClick={substitute}><Ico d={ICONS.plug} /><span>{t('tbl.cat.substitute')}</span></button>
+              <span className="tsep" />
+              <span className="tseg" role="group" aria-label={t('tbl.view.colSets')}>
+                {(['body', 'led', 'lamps', 'all'] as const).map((k) => (
+                  <button key={k} className={colSet === k ? 'on' : ''} aria-pressed={colSet === k} onClick={() => setColSet(k)}>{t(`tbl.view.${k}`)}</button>
+                ))}
+              </span>
+              <button className="ib" title={t('tbl.view.expandAll')} aria-label={t('tbl.view.expandAll')} onClick={() => expandAll(true)} disabled={filtering}><Ico d={ICONS.expand} /></button>
+              <button className="ib" title={t('tbl.view.collapseAll')} aria-label={t('tbl.view.collapseAll')} onClick={() => expandAll(false)} disabled={filtering}><Ico d={ICONS.collapse} /></button>
+              {activeFilters.length > 0 && (
+                <button className="ib" title={t('tbl.view.resetFilters', { n: activeFilters.length })} aria-label={t('tbl.view.resetFilters', { n: activeFilters.length })} onClick={() => setColFilters({})}>
+                  <Ico d={ICONS.noFilter} />
+                </button>
+              )}
+              <span className="grow" />
+              <span className={`tprobbtn${showProblems ? ' on' : ''}`}>
+                <button className="tpb-main" aria-pressed={showProblems} title={t('tbl.prob.toggle')} onClick={() => setShowProblems(!showProblems)}>
+                  {t('tbl.prob.title')}
+                </button>
+                <button className={`tpb-f warn${filter === 'warning' ? ' on' : ''}`} title={t('tbl.warnings')} onClick={() => setFilter(filter === 'warning' ? 'all' : 'warning')}>
+                  <StatusIcon s="warning" />
+                  {counts.warning}
+                </button>
+                <button className={`tpb-f bad${filter === 'error' ? ' on' : ''}`} title={t('tbl.errors')} onClick={() => setFilter(filter === 'error' ? 'all' : 'error')}>
+                  <StatusIcon s="error" />
+                  {counts.error}
+                </button>
+              </span>
             </>
           )}
+          {!table && <span className="grow" />}
+          <span className="thelp">
+            <button className="ib" aria-label={t('tbl.helpTitle')} title={t('tbl.helpTitle')} onClick={(e) => { const b = (e.currentTarget as HTMLElement).getBoundingClientRect(); setHelpAt(helpAt ? null : { x: b.right, y: b.bottom + 6 }); }}>
+              <Ico d={ICONS.help} />
+            </button>
+          </span>
         </div>
 
-        {table && (
-          <div className="tview">
-            <span className="tseg" role="group" aria-label={t('tbl.view.colSets')}>
-              {(['body', 'led', 'lamps', 'all'] as const).map((k) => (
-                <button key={k} className={colSet === k ? 'on' : ''} aria-pressed={colSet === k} onClick={() => setColSet(k)}>{t(`tbl.view.${k}`)}</button>
-              ))}
-            </span>
-            <button className="btn tbtn small" onClick={() => expandAll(true)} disabled={filtering}>{t('tbl.view.expandAll')}</button>
-            <button className="btn tbtn small" onClick={() => expandAll(false)} disabled={filtering}>{t('tbl.view.collapseAll')}</button>
-            {activeFilters.length > 0 && (
-              <button className="link small" onClick={() => setColFilters({})}>{t('tbl.view.resetFilters', { n: activeFilters.length })}</button>
-            )}
-            <span className="grow" />
-            <button className={`btn tbtn small tprob${showProblems ? ' on' : ''}${nProblems ? '' : ' none'}`} aria-pressed={showProblems} onClick={() => setShowProblems(!showProblems)}>
-              <StatusIcon s={problems.some((g) => g.level === 'error') ? 'error' : nProblems ? 'warning' : 'ok'} />
-              {t('tbl.prob.button', { n: nProblems })}
-            </button>
-            <span className="tfilters" role="group">
-              <button className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>{t('tbl.all', { n: counts.all })}</button>
-              <button className={`warn${filter === 'warning' ? ' on' : ''}`} onClick={() => setFilter(filter === 'warning' ? 'all' : 'warning')} title={t('tbl.warnings')}>
-                <StatusIcon s="warning" />
-                {counts.warning}
-              </button>
-              <button className={`bad${filter === 'error' ? ' on' : ''}`} onClick={() => setFilter(filter === 'error' ? 'all' : 'error')} title={t('tbl.errors')}>
-                <StatusIcon s="error" />
-                {counts.error}
-              </button>
-            </span>
-          </div>
-        )}
-
+        <div className="tmain">
         <div className="tgrid" ref={scrollRef}>
           {table ? (
             <table>
@@ -1299,6 +1328,22 @@ export function TableBatch({ openFiles, folder }: Props) {
                                   <option key={g.key} value={g.key}>{groupPhotometry(g)?.name ?? g.base}</option>
                                 ))}
                               </select>
+                            ) : isEdit && ENUMS[col.name] ? (
+                              <select
+                                autoFocus
+                                className="tedit"
+                                value={ENUMS[col.name].includes(edit.text) ? edit.text : ''}
+                                onChange={(e) => {
+                                  setCellText(r, col, e.target.value);
+                                  setEdit(null);
+                                }}
+                                onBlur={() => setEdit(null)}
+                                onKeyDown={(e) => e.key === 'Escape' && setEdit(null)}
+                              >
+                                {ENUMS[col.name].map((k) => (
+                                  <option key={k} value={k}>{k === '' ? t(`tbl.enum.${col.name}.none`) : `${k} · ${t(`tbl.enum.${col.name}.${k}`)}`}</option>
+                                ))}
+                              </select>
                             ) : isEdit ? (
                               <input
                                 autoFocus
@@ -1355,7 +1400,9 @@ export function TableBatch({ openFiles, folder }: Props) {
           )}
         </div>
         {table && showProblems && (
-          <div className="tprobs small">
+          <div className="tprobs small" style={{ width: probW }}>
+            <span className="tprob-grip" onMouseDown={startProbResize} />
+            <div className="tprob-head">{t('tbl.prob.panel', { n: nProblems })}</div>
             {problems.length === 0 && <p className="muted">{t('tbl.prob.none')}</p>}
             {problems.map((g) => {
               const isOpen = openProb.has(g.code);
@@ -1371,13 +1418,15 @@ export function TableBatch({ openFiles, folder }: Props) {
                       <Ico d={isOpen ? ICONS.caret : ICONS.right} size={14} />
                     </button>
                     <span className={g.level === 'error' ? 'error' : 'warn'}><StatusIcon s={g.level} /></span>
-                    <span>{t(`tbl.prob.${g.code}`, { defaultValue: g.items[0].text })}</span>
-                    <span className="muted">— {rows.length}</span>
-                    <span className="grow" />
-                    {fixes(g.code, rows).map((f) => (
-                      <button key={f.label} className="btn tbtn small" disabled={running} onClick={f.run}>{f.label}</button>
-                    ))}
+                    <span className="tptitle">{t(`tbl.prob.${g.code}`, { defaultValue: g.items[0].text })} <span className="muted">— {rows.length}</span></span>
                   </div>
+                  {fixes(g.code, rows).length > 0 && (
+                    <div className="tpfix">
+                      {fixes(g.code, rows).map((f) => (
+                        <button key={f.label} className="btn tbtn small" disabled={running} onClick={f.run}>{f.label}</button>
+                      ))}
+                    </div>
+                  )}
                   {isOpen && (
                     <ul className="tpl">
                       {g.items.slice(0, 200).map((x, i) => (
@@ -1396,29 +1445,13 @@ export function TableBatch({ openFiles, folder }: Props) {
             })}
           </div>
         )}
-        {table && <p className="muted small thint">{t('tbl.hint')}</p>}
-
-        {focusPlan && focusPlan.status !== 'empty' && (
-          <div className="tdet small">
-            <b>{focusPlan.article || '—'}</b>
-            {focusPlan.kind === 'lampHead' && <> — {t('tbl.detBase')}</>}
-            {focusPlan.source && (
-              <>
-                {' — '}
-                {t('tbl.detSource', { file: focusPlan.source })} · {t('tbl.detSym', { sym: focusPlan.symmetry ? t(`ops.sym_${focusPlan.symmetry}`) : t('tbl.symNone') })} · {t(focusPlan.kind === 'lamp' ? 'tbl.detNormLamp' : 'tbl.detNorm')}
-              </>
-            )}
-            {focusPlan.outputs.length > 0 && focusPlan.status !== 'error' && (
-              <div>
-                {t('tbl.detOut', { n: focusPlan.outputs.length * nFmt })}: {focusPlan.outputs.map((o) => `«${o.base}»`).join(', ')}
-                {nFmt ? ` — ${[fmt.ies && 'IES', fmt.ldt && 'LDT'].filter(Boolean).join(', ')}` : ''}
-              </div>
-            )}
-            {focusPlan.messages.map((m, i) => (
-              <div key={i} className={m.level === 'error' ? 'error' : m.level === 'warning' ? 'warn' : 'muted'}>{msgText(m)}</div>
-            ))}
-          </div>
-        )}
+          {(note || err) && (
+            <div className={`ttoast${err ? ' bad' : ''}`} role="status">
+              <span>{err ?? note}</span>
+              <button className="link" aria-label={t('style.close')} onClick={() => { setErr(null); setNote(null); }}>×</button>
+            </div>
+          )}
+        </div>
       </div>
 
       <footer className="batch-foot">
@@ -1455,6 +1488,15 @@ export function TableBatch({ openFiles, folder }: Props) {
                     ? t('tbl.needFormat')
                     : t('tbl.summary', { ok: counts.ok + counts.warning, skip: counts.error, files: counts.outputs * nFmt })}
             </span>
+            <span className="grow" />
+            <span className="tpath muted small" title={t('tbl.result')}>→ {outDir ? outDir.name : fsa ? t('tbl.askOnRunShort') : 'ZIP'}</span>
+            <button className="btn tbtn small" onClick={() => void otherOutput()} disabled={running || !fsa} title={fsa ? t('tbl.result') : t('tbl.zipOnly')}>{t('tbl.change')}</button>
+            <span className="ttoggles" role="group" aria-label={t('tbl.formats')}>
+              {(['ies', 'ldt'] as const).map((k) => (
+                <button key={k} className={fmt[k] ? 'on' : ''} aria-pressed={fmt[k]} onClick={() => setFmt({ ...fmt, [k]: !fmt[k] })}>{k.toUpperCase()}</button>
+              ))}
+            </span>
+            <IesDimsToggle disabled={!fmt.ies || running} compact />
             <button className="btn tbtn" disabled={!table || !groups || !nFmt || !selReady} onClick={() => void run(true)}>{t('tbl.runSelected')}</button>
             <button className="gsbtn" disabled={!table || !groups || !nFmt || counts.ok + counts.warning === 0} onClick={() => void run(false)}>{t('tbl.run')}</button>
           </div>
@@ -1462,8 +1504,38 @@ export function TableBatch({ openFiles, folder }: Props) {
       </footer>
 
       {menu && <PopMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {helpAt && (
+        <HelpPop x={helpAt.x} y={helpAt.y} onClose={() => setHelpAt(null)}>
+          {t('tbl.hint')}
+        </HelpPop>
+      )}
       {catalogOpen && catalog && <CatalogWindow catalog={catalog} onClose={() => setCatalogOpen(false)} />}
     </>
+  );
+}
+
+/** Подсказка по таблице — всплывает у кнопки «?». */
+function HelpPop({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const close = (e: Event) => {
+      if (ref.current?.contains(e.target as Node)) return;
+      onClose();
+    };
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const id = setTimeout(() => document.addEventListener('mousedown', close, true), 0);
+    window.addEventListener('keydown', key);
+    return () => {
+      clearTimeout(id);
+      document.removeEventListener('mousedown', close, true);
+      window.removeEventListener('keydown', key);
+    };
+  }, [onClose]);
+  return createPortal(
+    <div ref={ref} className="sel-drop thelp-pop" style={{ left: Math.max(8, x - 460), top: y }}>
+      {children}
+    </div>,
+    document.body,
   );
 }
 

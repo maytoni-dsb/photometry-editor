@@ -1161,3 +1161,46 @@ p.warn { color: var(--warn, #b26a00); }
 .tprobs .tpl .link { font-size: 12.5px; }
 .tview .btn, .tprobs .btn { width: auto; flex: none; padding: 0 12px; white-space: nowrap; }
 .tprobs .tph > span:not(.grow) { white-space: nowrap; }
+
+/* --- v0.35: компактное окно «По таблице» — одна строка инструментов, проблемы справа, настройки в подвале */
+.tbl-body { gap: 8px; padding: 10px 16px 8px; }
+.ttools { flex-wrap: wrap; row-gap: 6px; }
+.ttools .tsrc button { height: 30px; padding: 0 12px; font-size: 12.5px; box-shadow: none; }
+.ttools .ib { position: relative; }
+.ttools .tdot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); }
+.ttools .tdot.on { background: var(--accent); }
+.ttools .tseg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.ttools .tseg button { height: 30px; padding: 0 10px; border: 0; background: var(--card); color: var(--ink2); font: inherit; font-size: 12.5px; cursor: pointer; }
+.ttools .tseg button + button { border-left: 1px solid var(--line); }
+.ttools .tseg button.on { background: var(--soft); color: var(--ink); font-weight: 500; }
+.ttools .grow { flex: 1; }
+.tprobbtn { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; height: 32px; }
+.tprobbtn button { border: 0; background: var(--card); color: var(--ink2); font: inherit; font-size: 12.5px; padding: 0 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.tprobbtn button + button { border-left: 1px solid var(--line); }
+.tprobbtn.on .tpb-main, .tprobbtn button.on { background: var(--soft); color: var(--ink); font-weight: 500; }
+.tprobbtn .warn { color: var(--warn, #b26a00); } .tprobbtn .bad { color: var(--err); }
+.tmain { flex: 1; min-height: 0; display: flex; gap: 0; position: relative; }
+.tmain > .tgrid { flex: 1; min-width: 0; }
+.tmain > .tprobs { flex: none; margin: 0 0 0 8px; max-height: none; position: relative; overflow: auto; }
+.tprobs .tprob-grip { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: col-resize; }
+.tprobs .tprob-grip:hover { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+.tprobs .tprob-head { font-size: 12px; color: var(--ink3); padding: 4px 0 2px; }
+.tprobs .tph { flex-wrap: wrap; }
+.ttoast {
+  position: absolute; right: 14px; bottom: 14px; z-index: 6; display: flex; align-items: center; gap: 10px; max-width: 60%;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: var(--sh-2, 0 4px 14px rgba(0,0,0,.12)); font-size: 12.5px;
+}
+.ttoast.bad { border-color: var(--err); color: var(--err); }
+.thelp-pop { position: fixed; z-index: 80; width: 460px; padding: 12px 14px; font-size: 12.5px; line-height: 1.5; color: var(--ink2); }
+.tgrid .tenum { color: var(--muted); }
+.tfoot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tfoot .grow { flex: 1; }
+.tfoot .tpath { height: 30px; max-width: 260px; }
+.tfoot .ttoggles { display: inline-flex; gap: 4px; }
+.tfoot .ttoggles button { height: 30px; padding: 0 12px; }
+.tfoot .btn.tbtn { width: auto; }
+.tfoot .btn.tbtn.small { height: 30px; font-size: 12.5px; padding: 0 12px; }
+.tprobs .tph { flex-wrap: nowrap; align-items: flex-start; }
+.tprobs .tph .ttog, .tprobs .tph > span:not(.tptitle) { flex: none; }
+.tprobs .tptitle { flex: 1; min-width: 0; white-space: normal !important; line-height: 1.35; padding-top: 1px; }
+.tprobs .tpfix { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px 24px; }

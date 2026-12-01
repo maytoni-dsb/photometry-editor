@@ -60,3 +60,39 @@ export async function saveFile(name: string, mime: string, ext: string, produce:
 export function safeFileName(s: string): string {
   return s.replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, ' ').trim() || 'photometry';
 }
+
+/**
+ * Сохранение с выбором типа в системном диалоге (Chrome / Edge: список «Тип файла»); тип — по расширению имени,
+ * которое выбрал пользователь. Без диалога — загрузка с первым типом.
+ */
+export async function saveFileTypes(
+  base: string,
+  types: Array<{ ext: string; mime: string; description: string }>,
+  produce: (ext: string, finalName: string) => Promise<Data> | Data,
+): Promise<boolean | { name: string; handle: FileSystemFileHandle }> {
+  const w = window as unknown as PickerWindow;
+  const first = types[0];
+  if (w.showSaveFilePicker && window.self === window.top) {
+    let handle;
+    try {
+      handle = await w.showSaveFilePicker({
+        suggestedName: `${base}.${first.ext}`,
+        types: types.map((x) => ({ description: x.description, accept: { [x.mime]: [`.${x.ext}`] } })),
+      });
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return false;
+      handle = null;
+    }
+    if (handle) {
+      const ext = /\.([a-z0-9]+)$/i.exec(handle.name)?.[1].toLowerCase();
+      const ty = types.find((x) => x.ext === ext) ?? first;
+      const blob = toBlob(await produce(ty.ext, handle.name), ty.mime);
+      const wr = await handle.createWritable();
+      await wr.write(blob);
+      await wr.close();
+      return { name: handle.name, handle };
+    }
+  }
+  download(toBlob(await produce(first.ext, `${base}.${first.ext}`), first.mime), `${base}.${first.ext}`);
+  return true;
+}
