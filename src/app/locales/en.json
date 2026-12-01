@@ -946,6 +946,6 @@
     "lumNote": "Maximum {{max}} cd/m² — C{{c}}, γ {{g}}°. Average over the visible luminous area (bottom and side faces).",
     "room": "Room",
     "drTitle": "Direct ratios (LDT line DR)",
-    "drNote": "Share of downward flux falling directly on the working plane per room index k (CIE 52, LiTG utilisation method). Written to the LDT automatically on save, SHR {{shr}}."
+    "drNote": "Share of downward flux falling directly on the working plane per room index k (CIE 52 rooms and luminaire arrays 2×1 … 10×6). Written to the LDT automatically on save."
   }
 }

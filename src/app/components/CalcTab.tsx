@@ -10,9 +10,7 @@ import {
   cieFluxCode,
   compactSymmetry,
   directRatios,
-  DR_DEFAULT_SPACING,
   ROOM_INDICES,
-  type DrSpacing,
   luminanceTable,
   ugrTable,
   zonalFluxes,
@@ -67,8 +65,7 @@ export function CalcTab({ file }: { file: OpenFile }) {
   const n = (x: number | null | undefined, d = 1) => fmt(lang, x, d);
   const p: Photometry = file.summary.asC;
   const [shr, setShr] = useState<0.25 | 1>(0.25);
-  const [drShr, setDrShr] = useState<DrSpacing>(DR_DEFAULT_SPACING);
-  const dr = useMemo(() => directRatios(p, drShr), [p, drShr]);
+  const dr = useMemo(() => directRatios(p), [p]);
 
   const data = useMemo(() => {
     const c = compactSymmetry(p);
@@ -163,13 +160,6 @@ export function CalcTab({ file }: { file: OpenFile }) {
         <div className="h3row">
           <h3>{t('calc.drTitle')}</h3>
           <span className="row">
-            <span className="seg small" role="radiogroup" aria-label={t('calc.spacing')}>
-              {([1, 1.25, 1.5] as const).map((v) => (
-                <button key={v} role="radio" aria-checked={drShr === v} className={drShr === v ? 'on' : ''} onClick={() => setDrShr(v)}>
-                  {`SHR ${n(v, 2)}`}
-                </button>
-              ))}
-            </span>
             <CopyBtn text={() => tsv([['k', ...ROOM_INDICES.map((k) => fmt(lang, k, 2))], ['DR', ...dr.map((v) => fmt(lang, v, 3))]])} />
           </span>
         </div>
@@ -191,7 +181,7 @@ export function CalcTab({ file }: { file: OpenFile }) {
             </tbody>
           </table>
         </div>
-        <p className="muted small">{t('calc.drNote', { shr: n(DR_DEFAULT_SPACING, 2) })}</p>
+        <p className="muted small">{t('calc.drNote')}</p>
       </section>
 
       <section className="card">

@@ -60,21 +60,29 @@ describe('потоки по зонам', () => {
   });
 });
 
-describe('коэффициенты DR (строка LDT, CIE 52)', () => {
+describe('коэффициенты DR (строка LDT, геометрия CIE 52)', () => {
   it('узкий пучок — DR = 1 для всех k', () => {
     const p = makeC(cosN(200), { symmetry: 'axial', gStep: 0.5 });
-    expect(directRatios(p)).toEqual(Array(10).fill(1));
+    directRatios(p).forEach((v) => expect(v).toBeGreaterThanOrEqual(0.999));
   });
-  it('ламберт, SHR 1,25 (ручной расчёт по таблице CIE 52)', () => {
+  it('ламберт — численное интегрирование по плоскости (±0,003)', () => {
+    // независимый расчёт: сетка 600 × 600 по рабочей плоскости, E = I·cos³γ / H²
+    const exp = [0.2847, 0.3627, 0.4368, 0.5081, 0.5657, 0.6519, 0.7115, 0.7551, 0.8087, 0.8431];
     const p = makeC(lambert, { symmetry: 'axial', gStep: 0.5 });
-    const exp = [0.512, 0.545, 0.573, 0.616, 0.653, 0.701, 0.753, 0.785, 0.829, 0.856];
-    directRatios(p).forEach((v, i) => expect(Math.abs(v - exp[i])).toBeLessThanOrEqual(0.002));
+    directRatios(p).forEach((v, i) => expect(Math.abs(v - exp[i])).toBeLessThanOrEqual(0.003));
   });
-  it('растут с индексом помещения; SHR 1 > 1,25 > 1,5 при k = 5', () => {
+  it('растут с индексом помещения; не зависят от потока', () => {
     const p = makeC(cosN(2), { symmetry: 'axial', gStep: 1 });
-    const a = directRatios(p, 1);
-    for (let i = 1; i < 10; i++) expect(a[i]).toBeGreaterThanOrEqual(a[i - 1]);
-    expect(a[9]).toBeGreaterThan(directRatios(p, 1.5)[9]);
+    const a = directRatios(p);
+    for (let i = 1; i < 10; i++) expect(a[i]).toBeGreaterThan(a[i - 1]);
+    const q = { ...p, candela: p.candela.map((r) => r.map((v) => v * 7)) };
+    expect(directRatios(q)).toEqual(a);
+  });
+  it('несимметричный: одинаково для осевой и полной сетки того же тела', () => {
+    const f = cosN(3);
+    const ax = directRatios(makeC(f, { symmetry: 'axial', gStep: 1 }));
+    const full = directRatios(makeC(f, { symmetry: 'none', cStep: 15, gStep: 1 }));
+    full.forEach((v, i) => expect(Math.abs(v - ax[i])).toBeLessThanOrEqual(0.002));
   });
   it('запись LDT: строка DR по данным, даже если в исходнике нули', () => {
     const src = readFileSync('tests/fixtures/ugr/sample_01.ldt');
@@ -83,7 +91,7 @@ describe('коэффициенты DR (строка LDT, CIE 52)', () => {
     const back = parseLDT(writeLDT(p).text).photometry;
     const exp = directRatios(summarize(p).asC);
     expect(back.ldt!.directRatios).toEqual(exp);
-    expect(exp[0]).toBeGreaterThan(0.5);
+    expect(exp[0]).toBeGreaterThan(0.3);
   });
 });
 

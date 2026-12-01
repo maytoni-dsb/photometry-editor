@@ -59,8 +59,6 @@ export {
   CIE_CONES,
   directRatios,
   ROOM_INDICES,
-  DR_DEFAULT_SPACING,
-  type DrSpacing,
   type Zone,
   type ZonalResult,
   type CieFluxCode,

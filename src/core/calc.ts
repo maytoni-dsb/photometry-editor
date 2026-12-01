@@ -130,47 +130,104 @@ export function cieFluxCode(p: Photometry): CieFluxCode | null {
 }
 
 /**
- * Коэффициенты прямой составляющей (direct ratios) для строки DR файла LDT — доля потока нижней полусферы,
- * падающая прямо на рабочую плоскость, для индексов помещения k = 0,6 … 5 (CIE 52:1982, LiTG — метод
- * коэффициента использования):
- *   DR(k) = (e·N1 + f·N2 + g·N3 + h) / 1000,  N1…N3 — доли потока вниз в конусах 41,4°, 60°, 75,5°.
- * Коэффициенты e, f, g, h — таблица CIE 52 для отношения шаг / высота SHR 1,0, 1,25, 1,5 (в каждом столбце
- * e + f + g + h = 1000: узкий пучок даёт DR = 1).
+ * Коэффициенты DR (direct ratios) строки 27 LDT — доля потока нижней полусферы, падающая прямо на рабочую плоскость,
+ * для индексов помещения k = 0,6 … 5 (CIE 52, LiTG — метод коэффициента использования).
+ *
+ * Считаем напрямую, по геометрии CIE 52 (на ней построены геометрические множители CIE 40): помещение с индексом
+ * k = a·b / (H·(a + b)), H — высота светильников над рабочей плоскостью; светильники равномерной сеткой n × m
+ * (CIE 52, п. 10.3.6: 2×1, 2×2, 3×2, 3×3, 4×3, 4×4, 5×4, 6×4, 8×5, 10×6), от стен — половина шага, стороны
+ * помещения в отношении n : m. Поток на плоскость от светильника — ∫ I dΩ по телесному углу прямоугольника:
+ * четыре прямоугольника с углом под светильником, по азимуту φ — до γmax(φ) = arctan(R(φ) / H).
+ * Длина светильника (C90) — вдоль длинной стороны помещения.
+ * Сверено с ERCO 31405.000 (DR в файле с точностью 0,01): расхождение ≤ 0,03.
  */
 export const ROOM_INDICES = [0.6, 0.8, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0] as const;
-export type DrSpacing = 1 | 1.25 | 1.5;
-const DR_COEFFS: Record<string, [number[], number[], number[], number[]]> = {
-  '1': [
-    [943, 752, 636, 510, 429, 354, 286, 258, 236, 231],
-    [-317, -33, 121, 238, 275, 248, 190, 118, -6, -99],
-    [481, 372, 310, 282, 309, 363, 416, 463, 512, 518],
-    [-107, -91, -67, -30, -13, 35, 108, 161, 258, 350],
-  ],
-  '1.25': [
-    [967, 808, 695, 565, 476, 386, 307, 273, 243, 234],
-    [-336, -82, 73, 200, 249, 243, 201, 137, 18, -73],
-    [451, 339, 280, 255, 278, 331, 384, 432, 485, 497],
-    [-82, -65, -48, -20, -3, 40, 108, 158, 254, 342],
-  ],
-  '1.5': [
-    [983, 851, 744, 614, 521, 418, 329, 289, 252, 239],
-    [-348, -122, 31, 163, 220, 231, 203, 149, 39, -48],
-    [430, 315, 256, 233, 253, 304, 356, 404, 460, 476],
-    [-65, -44, -31, -10, 6, 47, 112, 158, 249, 333],
-  ],
-};
-/** SHR по умолчанию для строки DR (как пишут EULUMDAT-редакторы; уточнить по файлам DIALux / LDT Editor). */
-export const DR_DEFAULT_SPACING: DrSpacing = 1.25;
+const DR_LAYOUT: Array<[number, number]> = [[2, 1], [2, 2], [3, 2], [3, 3], [4, 3], [4, 4], [5, 4], [6, 4], [8, 5], [10, 6]];
+const DR_DG = 0.5; // шаг γ таблицы накопленного потока, °
+const DR_PHI = 90; // отсчётов азимута на четверть круга
 
-/** 10 коэффициентов DR (0…1); без потока вниз — нули. */
-export function directRatios(p: Photometry, shr: DrSpacing = DR_DEFAULT_SPACING): number[] {
-  const ci = cIntegrated(p);
-  const g = p.vAngles;
-  const down = fluxIn(g, ci, 0, 90);
+/**
+ * Накопленный по γ поток на равномерной сетке C (5°; осевая — одна плоскость), плоско:
+ * cum[iC·(n+1) + iγ] = ∫0^γ I sinγ dγ (кд·рад), γ 0…90° через DR_DG.
+ */
+function cumPlanes(p: Photometry): { nc: number; n: number; cum: Float64Array } {
+  const axial = p.symmetry === 'axial' || p.hAngles.length === 1;
+  const nc = axial ? 1 : 72;
+  const n = Math.round(90 / DR_DG);
+  const cum = new Float64Array(nc * (n + 1));
+  for (let ic = 0; ic < nc; ic++) {
+    const c = (ic * 360) / nc;
+    const o = ic * (n + 1);
+    let prev = 0;
+    for (let k = 1; k <= n; k++) {
+      const g = k * DR_DG;
+      const v = intensityC(p, c, g) * Math.sin(g * RAD);
+      cum[o + k] = cum[o + k - 1] + ((prev + v) / 2) * DR_DG * RAD;
+      prev = v;
+    }
+  }
+  return { nc, n, cum };
+}
+
+/** 10 коэффициентов DR (0…1, три знака); без потока вниз — нули. */
+export function directRatios(p: Photometry): number[] {
+  const { nc, n, cum } = cumPlanes(p);
+  const stride = n + 1;
+  const dphi = Math.PI / 2 / DR_PHI;
+  /** Накопленный поток в направлении азимута с индексом плоскости ci (дробный) до γ (в шагах DR_DG). */
+  const at = (cf: number, gx: number): number => {
+    const k = gx >= n ? n - 1 : Math.floor(gx);
+    const fk = gx - k;
+    let i0 = Math.floor(cf);
+    const f = cf - i0;
+    i0 %= nc;
+    const o0 = i0 * stride + k;
+    const v0 = cum[o0] + (cum[o0 + 1] - cum[o0]) * fk;
+    if (nc === 1 || f === 0) return v0;
+    const o1 = ((i0 + 1) % nc) * stride + k;
+    return v0 * (1 - f) + (cum[o1] + (cum[o1 + 1] - cum[o1]) * fk) * f;
+  };
+  // направление в плане (cos φ, sin φ): x — длина помещения = C90 светильника, y — C0; C = 90° − φ
+  const cIdx = new Float64Array(4 * DR_PHI);
+  for (let q = 0; q < 4 * DR_PHI; q++) {
+    const c = (((90 - ((q + 0.5) * dphi) / RAD) % 360) + 360) % 360;
+    cIdx[q] = nc === 1 ? 0 : (c * nc) / 360;
+  }
+  const cosu = new Float64Array(DR_PHI);
+  const sinu = new Float64Array(DR_PHI);
+  for (let i = 0; i < DR_PHI; i++) {
+    cosu[i] = Math.cos((i + 0.5) * dphi);
+    sinu[i] = Math.sin((i + 0.5) * dphi);
+  }
+  let down = 0;
+  for (let q = 0; q < 4 * DR_PHI; q++) down += at(cIdx[q], n) * dphi;
   if (!(down > 0)) return ROOM_INDICES.map(() => 0);
-  const [n1, n2, n3] = CIE_CONES.slice(0, 3).map((a) => fluxIn(g, ci, 0, a) / down);
-  const [e, f, gg, h] = DR_COEFFS[String(shr)];
-  return ROOM_INDICES.map((_, i) => Math.round(((e[i] * n1 + f[i] * n2 + gg[i] * n3 + h[i]) / 1000) * 1000) / 1000);
+  const toG = 1 / (DR_DG * RAD);
+  /** Поток на прямоугольник a × b с углом под светильником в четверти qd (0…3; φ — против часовой от +x). */
+  const rect = (a: number, b: number, qd: number) => {
+    if (a <= 0 || b <= 0) return 0;
+    let s = 0;
+    const base = qd * DR_PHI;
+    for (let i = 0; i < DR_PHI; i++) {
+      const R = Math.min(a / cosu[i], b / sinu[i]);
+      s += at(cIdx[base + i], Math.atan(R) * toG);
+    }
+    return s * dphi;
+  };
+  return ROOM_INDICES.map((k, ri) => {
+    const [nl, na] = DR_LAYOUT[ri];
+    const asp = nl / na;
+    const W = (k * (1 + asp)) / asp; // H = 1
+    const L = W * asp;
+    let sum = 0;
+    for (let i = 0; i < nl; i++)
+      for (let j = 0; j < na; j++) {
+        const x0 = ((i + 0.5) * L) / nl;
+        const y0 = ((j + 0.5) * W) / na;
+        sum += rect(L - x0, W - y0, 0) + rect(W - y0, x0, 1) + rect(x0, y0, 2) + rect(y0, L - x0, 3);
+      }
+    return Math.round((sum / (nl * na) / down) * 1000) / 1000;
+  });
 }
 
 /** Класс светильника по CIE (доля потока в нижнюю полусферу). */
