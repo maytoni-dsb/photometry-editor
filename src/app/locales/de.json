@@ -944,6 +944,8 @@
     },
     "lumTitle": "Leuchtdichte der leuchtenden Fläche, cd/m²",
     "lumNote": "Maximum {{max}} cd/m² — C{{c}}, γ {{g}}°. Mittelwert über die sichtbare leuchtende Fläche (Boden und Seiten).",
-    "room": "Raum"
+    "room": "Raum",
+    "drTitle": "Direktanteile DR (LDT-Zeile)",
+    "drNote": "Anteil des unteren Lichtstroms, der direkt auf die Nutzebene fällt, je Raumindex k (CIE 52, LiTG-Wirkungsgradverfahren). Wird beim Speichern automatisch in die LDT geschrieben, SHR {{shr}}."
   }
 }

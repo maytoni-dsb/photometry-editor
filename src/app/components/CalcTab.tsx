@@ -9,6 +9,10 @@ import {
   cieClass,
   cieFluxCode,
   compactSymmetry,
+  directRatios,
+  DR_DEFAULT_SPACING,
+  ROOM_INDICES,
+  type DrSpacing,
   luminanceTable,
   ugrTable,
   zonalFluxes,
@@ -63,6 +67,8 @@ export function CalcTab({ file }: { file: OpenFile }) {
   const n = (x: number | null | undefined, d = 1) => fmt(lang, x, d);
   const p: Photometry = file.summary.asC;
   const [shr, setShr] = useState<0.25 | 1>(0.25);
+  const [drShr, setDrShr] = useState<DrSpacing>(DR_DEFAULT_SPACING);
+  const dr = useMemo(() => directRatios(p, drShr), [p, drShr]);
 
   const data = useMemo(() => {
     const c = compactSymmetry(p);
@@ -152,6 +158,41 @@ export function CalcTab({ file }: { file: OpenFile }) {
           <p className="muted small">{t('calc.classNote')}</p>
         </section>
       </div>
+
+      <section className="card">
+        <div className="h3row">
+          <h3>{t('calc.drTitle')}</h3>
+          <span className="row">
+            <span className="seg small" role="radiogroup" aria-label={t('calc.spacing')}>
+              {([1, 1.25, 1.5] as const).map((v) => (
+                <button key={v} role="radio" aria-checked={drShr === v} className={drShr === v ? 'on' : ''} onClick={() => setDrShr(v)}>
+                  {`SHR ${n(v, 2)}`}
+                </button>
+              ))}
+            </span>
+            <CopyBtn text={() => tsv([['k', ...ROOM_INDICES.map((k) => fmt(lang, k, 2))], ['DR', ...dr.map((v) => fmt(lang, v, 3))]])} />
+          </span>
+        </div>
+        <div className="table-scroll">
+          <table className="grid dr">
+            <tbody>
+              <tr>
+                <th>k</th>
+                {ROOM_INDICES.map((k) => (
+                  <td key={k}>{n(k, 2)}</td>
+                ))}
+              </tr>
+              <tr>
+                <th>DR</th>
+                {dr.map((v, i) => (
+                  <td key={i}>{n(v, 3)}</td>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="muted small">{t('calc.drNote', { shr: n(DR_DEFAULT_SPACING, 2) })}</p>
+      </section>
 
       <section className="card">
         <div className="h3row">

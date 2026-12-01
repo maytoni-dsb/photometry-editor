@@ -129,6 +129,50 @@ export function cieFluxCode(p: Photometry): CieFluxCode | null {
   return { n, text: n.join(' ') };
 }
 
+/**
+ * Коэффициенты прямой составляющей (direct ratios) для строки DR файла LDT — доля потока нижней полусферы,
+ * падающая прямо на рабочую плоскость, для индексов помещения k = 0,6 … 5 (CIE 52:1982, LiTG — метод
+ * коэффициента использования):
+ *   DR(k) = (e·N1 + f·N2 + g·N3 + h) / 1000,  N1…N3 — доли потока вниз в конусах 41,4°, 60°, 75,5°.
+ * Коэффициенты e, f, g, h — таблица CIE 52 для отношения шаг / высота SHR 1,0, 1,25, 1,5 (в каждом столбце
+ * e + f + g + h = 1000: узкий пучок даёт DR = 1).
+ */
+export const ROOM_INDICES = [0.6, 0.8, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0] as const;
+export type DrSpacing = 1 | 1.25 | 1.5;
+const DR_COEFFS: Record<string, [number[], number[], number[], number[]]> = {
+  '1': [
+    [943, 752, 636, 510, 429, 354, 286, 258, 236, 231],
+    [-317, -33, 121, 238, 275, 248, 190, 118, -6, -99],
+    [481, 372, 310, 282, 309, 363, 416, 463, 512, 518],
+    [-107, -91, -67, -30, -13, 35, 108, 161, 258, 350],
+  ],
+  '1.25': [
+    [967, 808, 695, 565, 476, 386, 307, 273, 243, 234],
+    [-336, -82, 73, 200, 249, 243, 201, 137, 18, -73],
+    [451, 339, 280, 255, 278, 331, 384, 432, 485, 497],
+    [-82, -65, -48, -20, -3, 40, 108, 158, 254, 342],
+  ],
+  '1.5': [
+    [983, 851, 744, 614, 521, 418, 329, 289, 252, 239],
+    [-348, -122, 31, 163, 220, 231, 203, 149, 39, -48],
+    [430, 315, 256, 233, 253, 304, 356, 404, 460, 476],
+    [-65, -44, -31, -10, 6, 47, 112, 158, 249, 333],
+  ],
+};
+/** SHR по умолчанию для строки DR (как пишут EULUMDAT-редакторы; уточнить по файлам DIALux / LDT Editor). */
+export const DR_DEFAULT_SPACING: DrSpacing = 1.25;
+
+/** 10 коэффициентов DR (0…1); без потока вниз — нули. */
+export function directRatios(p: Photometry, shr: DrSpacing = DR_DEFAULT_SPACING): number[] {
+  const ci = cIntegrated(p);
+  const g = p.vAngles;
+  const down = fluxIn(g, ci, 0, 90);
+  if (!(down > 0)) return ROOM_INDICES.map(() => 0);
+  const [n1, n2, n3] = CIE_CONES.slice(0, 3).map((a) => fluxIn(g, ci, 0, a) / down);
+  const [e, f, gg, h] = DR_COEFFS[String(shr)];
+  return ROOM_INDICES.map((_, i) => Math.round(((e[i] * n1 + f[i] * n2 + gg[i] * n3 + h[i]) / 1000) * 1000) / 1000);
+}
+
 /** Класс светильника по CIE (доля потока в нижнюю полусферу). */
 export type CieClass = 'direct' | 'semiDirect' | 'generalDiffuse' | 'semiIndirect' | 'indirect';
 

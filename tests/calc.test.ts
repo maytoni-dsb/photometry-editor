@@ -8,6 +8,9 @@ import {
   beamAngles,
   cieClass,
   cieFluxCode,
+  directRatios,
+  parseLDT,
+  writeLDT,
   computeFlux,
   fluxBetween,
   guthIndex,
@@ -54,6 +57,33 @@ describe('потоки по зонам', () => {
     expect(cieClass(50)).toBe('generalDiffuse');
     expect(cieClass(20)).toBe('semiIndirect');
     expect(cieClass(5)).toBe('indirect');
+  });
+});
+
+describe('коэффициенты DR (строка LDT, CIE 52)', () => {
+  it('узкий пучок — DR = 1 для всех k', () => {
+    const p = makeC(cosN(200), { symmetry: 'axial', gStep: 0.5 });
+    expect(directRatios(p)).toEqual(Array(10).fill(1));
+  });
+  it('ламберт, SHR 1,25 (ручной расчёт по таблице CIE 52)', () => {
+    const p = makeC(lambert, { symmetry: 'axial', gStep: 0.5 });
+    const exp = [0.512, 0.545, 0.573, 0.616, 0.653, 0.701, 0.753, 0.785, 0.829, 0.856];
+    directRatios(p).forEach((v, i) => expect(Math.abs(v - exp[i])).toBeLessThanOrEqual(0.002));
+  });
+  it('растут с индексом помещения; SHR 1 > 1,25 > 1,5 при k = 5', () => {
+    const p = makeC(cosN(2), { symmetry: 'axial', gStep: 1 });
+    const a = directRatios(p, 1);
+    for (let i = 1; i < 10; i++) expect(a[i]).toBeGreaterThanOrEqual(a[i - 1]);
+    expect(a[9]).toBeGreaterThan(directRatios(p, 1.5)[9]);
+  });
+  it('запись LDT: строка DR по данным, даже если в исходнике нули', () => {
+    const src = readFileSync('tests/fixtures/ugr/sample_01.ldt');
+    const p = parseFile(new Uint8Array(src), 'sample_01.ldt').photometry;
+    expect(p.ldt!.directRatios.every((x) => x === 0)).toBe(true);
+    const back = parseLDT(writeLDT(p).text).photometry;
+    const exp = directRatios(summarize(p).asC);
+    expect(back.ldt!.directRatios).toEqual(exp);
+    expect(exp[0]).toBeGreaterThan(0.5);
   });
 });
 

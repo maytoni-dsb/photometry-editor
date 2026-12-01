@@ -8,6 +8,7 @@
  */
 
 import { intensityC, uniformStep } from './angles';
+import { directRatios } from './calc';
 import { computeFlux } from './flux';
 import { issue, type Issue } from './issues';
 import {
@@ -333,7 +334,8 @@ export function writeLDT(p: Photometry, opts: WriteLdtOptions = {}): WriteLdtRes
       s.watts == null ? '' : fmt(s.watts, 2),
     );
   }
-  const dr = p.ldt?.directRatios ?? [];
+  // строка DR — всегда по данным (как DFF и LORL), CIE 52
+  const dr = directRatios({ ...p, symmetry: sym });
   for (let i = 0; i < 10; i++) lines.push(fmtFixed(dr[i] ?? 0, 3));
   for (const c of cFull) lines.push(fmtFixed(c, 1));
   for (const g of p.vAngles) lines.push(fmtFixed(g, 1));

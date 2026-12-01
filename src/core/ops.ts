@@ -14,6 +14,7 @@
  */
 
 import { foldC, fullPlanes, intensityC, norm360, peak, planeValue, storedPlanesFor, uniformStep } from './angles';
+import { directRatios } from './calc';
 import { computeFlux, gammaWeights } from './flux';
 import { issue, type Issue } from './issues';
 import { clonePhotometry, luminaireWatts, type Dimensions, type Photometry, type Symmetry } from './model';
@@ -125,12 +126,9 @@ function range(a: number, b: number, step: number): number[] {
   return out;
 }
 
-/** Коэффициенты использования LDT после операции, меняющей форму КСС, неверны. */
-function resetRatios(q: Photometry, issues: Issue[]): void {
-  if (q.ldt && q.ldt.directRatios.some((x) => x !== 0)) {
-    q.ldt.directRatios = q.ldt.directRatios.map(() => 0);
-    issues.push(issue('op-ratios-reset', 'info'));
-  }
+/** Коэффициенты DR LDT после операции, меняющей форму КСС, пересчитываются (CIE 52); при записи — тоже. */
+function resetRatios(q: Photometry, _issues: Issue[]): void {
+  if (q.ldt && q.photometryType === 'C') q.ldt.directRatios = directRatios(q);
 }
 
 /** Сводит полную («none») равномерную сетку к симметрии, если данные ей точно удовлетворяют. */
