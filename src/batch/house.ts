@@ -2,11 +2,11 @@
  * Правила оформления файлов MAYTONI — применяются при любой записи IES / LDT в приложении
  * (сохранение, «Сохранить как», пакетная обработка):
  *  - производитель всегда «MAYTONI GmbH»;
- *  - LDT: строка 8 (номер протокола) пустая, строка 12 — «<дата>/<пользователь> via MAYTONI Photometry Editor
- *    version <версия>» (высоты светящей части обнуляются только в пакете «По таблице» — import-table.ts);
+ *  - LDT: строка 8 (номер протокола) пустая, строка 12 — «<дата>/MAYTONI Photometry Editor v<major.minor>»
+ *    (имя оператора в файлы не пишется — решение 01.12.2026; высоты светящей части обнуляются только в пакете
+ *    «По таблице» — import-table.ts);
  *  - IES: только [TEST] (пустой — обязателен в LM-63-2002), [MANUFAC], [LUMINAIRE], [LUMCAT], [LAMP],
- *    [_SEARCH_CRI], [_SEARCH_COLORTEMP], [ISSUEDATE] <дата>, [TESTLAB] MAYTONI Photometry Editor version <версия>,
- *    [_OPERATOR] <пользователь>.
+ *    [_SEARCH_CRI], [_SEARCH_COLORTEMP], [ISSUEDATE] <дата>, [TESTLAB] MAYTONI Photometry Editor v<major.minor>.
  *  - LDT, строка 2 (Ityp): 2 — линейный (длина ≥ 5 × ширины), 1 — осевая симметрия, иначе 3 (`ldtTypeIndicator`);
  *    в пакете «По таблице» заполненная колонка TypeIndicator важнее;
  *  - LDT, строка 11 — имя файла, под которым он записывается.
@@ -39,7 +39,14 @@ export function houseDate(d = new Date()): string {
   return `${p2(d.getDate())}.${p2(d.getMonth() + 1)}.${d.getFullYear()}`;
 }
 
-const editorLine = (ctx: HouseContext) => `${EDITOR_NAME} version ${ctx.version}`;
+/** Версия для файлов: «0.38.0» → «v0.38», «1.2.3» → «v1.2.3». */
+export function shortVersion(v: string): string {
+  const m = /^v?(\d+)\.(\d+)(?:\.(\d+))?/.exec(v.trim());
+  if (!m) return v;
+  return `v${m[1]}.${m[2]}${m[3] && m[3] !== '0' ? `.${m[3]}` : ''}`;
+}
+
+const editorLine = (ctx: HouseContext) => `${EDITOR_NAME} ${shortVersion(ctx.version)}`;
 
 /** Модель с полями по правилам оформления (исходная не меняется). */
 export function applyHouse(p: Photometry, ctx: HouseContext): Photometry {
@@ -52,7 +59,7 @@ export function applyHouse(p: Photometry, ctx: HouseContext): Photometry {
   const h = q.luminous.height;
   q.ldt = {
     ...(q.ldt ?? { ityp: q.symmetry === 'axial' ? 1 : 3, luminousHeights: [h, h, h, h], dff: 0, lorl: 100, conversionFactor: 1, measurementTilt: 0, directRatios: [], fileNameField: '', dateUser: '' }),
-    dateUser: `${date}/${ctx.user} via ${editorLine(ctx)}`,
+    dateUser: `${date}/${editorLine(ctx)}`,
   };
   return q;
 }
@@ -70,7 +77,6 @@ export function houseIesKeywords(p: Photometry, ctx: HouseContext): Array<[strin
     ['_SEARCH_COLORTEMP', lamp?.cct ?? ''],
     ['ISSUEDATE', ctx.date ?? houseDate()],
     ['TESTLAB', editorLine(ctx)],
-    ['_OPERATOR', ctx.user],
   ];
 }
 

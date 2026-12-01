@@ -78,7 +78,7 @@ describe('import table', () => {
 });
 
 describe('house style', async () => {
-  const { houseIES, houseLDT } = await import('../src/batch/house');
+  const { houseIES, houseLDT, shortVersion } = await import('../src/batch/house');
   const ctx = { user: 'Иванов', version: '9.9.9', date: '17.11.2026' };
   const p = applyRow(makeC(asym, { cStep: 15, gStep: 5 }), tableFromCells(cells), 0, 0).photometry;
   p.meta.manufacturer = 'Other';
@@ -96,9 +96,13 @@ describe('house style', async () => {
       '[_SEARCH_CRI] 90',
       '[_SEARCH_COLORTEMP] 3000',
       '[ISSUEDATE] 17.11.2026',
-      '[TESTLAB] MAYTONI Photometry Editor version 9.9.9',
-      '[_OPERATOR] Иванов',
+      '[TESTLAB] MAYTONI Photometry Editor v9.9.9',
     ]);
+  });
+
+  it('версия для файлов — v<major.minor>', () => {
+    expect(shortVersion('0.38.0')).toBe('v0.38');
+    expect(shortVersion('1.2.3')).toBe('v1.2.3');
   });
 
   it('LDT: company, empty report, date/user line, zero luminous heights', () => {
@@ -106,7 +110,7 @@ describe('house style', async () => {
     expect(L[0]).toBe('MAYTONI GmbH');
     expect(L[7]).toBe('');
     expect(L[10]).toBe('TEST-A.ldt');
-    expect(L[11]).toBe('17.11.2026/Иванов via MAYTONI Photometry Editor version 9.9.9');
+    expect(L[11]).toBe('17.11.2026/MAYTONI Photometry Editor v9.9.9');
     expect(L.slice(17, 21).map(Number)).toEqual([0, 0, 0, 0]); // из applyRow (пакет «По таблице»)
   });
 
