@@ -17,19 +17,24 @@ export interface ArticleParts {
   base: string;
   parts: string[];
   mode: string;
+  /** Угол измерения лампового светильника: «A ~ 38 + Lens» → '38' (v0.41); иначе ''. */
+  measure?: string;
 }
 
-/** «A + L1 + L2 @ 3000K» → { base: 'A', parts: ['L1', 'L2'], mode: '3000K' }. */
+/** «A + L1 + L2 @ 3000K» → { base: 'A', parts: ['L1', 'L2'], mode: '3000K' }; «A ~ 38 + Lens» → measure '38'. */
 export function splitArticle(s: string): ArticleParts {
   const i = s.indexOf('@');
   const left = i < 0 ? s : s.slice(0, i);
   const mode = i < 0 ? '' : s.slice(i + 1).trim();
   const seg = left.split('+').map((x) => x.trim());
-  return { base: seg[0] ?? '', parts: seg.slice(1).filter(Boolean), mode };
+  const m = /^(.*?)\s*~\s*(\d+(?:[.,]\d+)?)\s*°?$/.exec(seg[0] ?? '');
+  const base = m && m[1].trim() ? m[1].trim() : (seg[0] ?? '');
+  return { base, parts: seg.slice(1).filter(Boolean), mode, measure: m && m[1].trim() ? m[2] : '' };
 }
 
 export function joinArticle(a: ArticleParts): string {
-  const s = [a.base.trim(), ...a.parts.map((p) => p.trim()).filter(Boolean)].join(' + ');
+  const head = a.measure?.trim() ? `${a.base.trim()} ~ ${a.measure.trim()}` : a.base.trim();
+  const s = [head, ...a.parts.map((p) => p.trim()).filter(Boolean)].join(' + ');
   return a.mode.trim() ? `${s} @ ${a.mode.trim()}` : s;
 }
 
@@ -149,13 +154,17 @@ export function groupHeads(t: ImportTable): number[] {
   });
 }
 
-export type RowKind = 'led' | 'lampHead' | 'lamp';
+export type RowKind = 'led' | 'lampHead' | 'lamp' | 'measure';
 
-/** Вид строки: светильник под лампу (первая строка группы с цоколем, без комплектации), лампа, обычная. */
+/**
+ * Вид строки: измерение «<артикул> ~ <угол>» (v0.41: исходник КПД ламп, в результат не пишется), светильник под
+ * лампу (первая строка группы с цоколем, без комплектации), лампа, обычная.
+ */
 export function rowKind(t: ImportTable, r: number, heads = groupHeads(t)): RowKind {
+  const a = articleOf(t, r);
+  if (a.measure) return 'measure';
   const socket = get(t, heads[r], 'LampSocket');
   if (!socket) return 'led';
-  const a = articleOf(t, r);
   return heads[r] === r && !a.parts.length && !a.mode ? 'lampHead' : 'lamp';
 }
 
@@ -236,10 +245,14 @@ export function filterRows(t: ImportTable, keep: (i: number) => boolean): Import
   return reorderRows(t, t.rows.map((_, i) => i).filter(keep));
 }
 
-/** Порядок строк внутри группы по умолчанию: без комплектации и режима, только режим, затем по комплектации и режиму. */
+/**
+ * Порядок строк внутри группы по умолчанию: без комплектации и режима, измерения «~ угол» (по углу), только режим,
+ * затем по комплектации и режиму.
+ */
 export function rowOrderCmp(x: ArticleParts, y: ArticleParts): number {
-  const rank = (a: ArticleParts) => (a.parts.length ? 2 : a.mode ? 1 : 0);
-  return rank(x) - rank(y) || natCmp(partsText(x.parts), partsText(y.parts)) || natCmp(x.mode, y.mode);
+  const rank = (a: ArticleParts) => (a.measure ? 1 : a.parts.length ? 3 : a.mode ? 2 : 0);
+  const ang = (a: ArticleParts) => Number((a.measure ?? '').replace(',', '.')) || 0;
+  return rank(x) - rank(y) || ang(x) - ang(y) || natCmp(partsText(x.parts), partsText(y.parts)) || natCmp(x.mode, y.mode);
 }
 
 /**
@@ -288,7 +301,7 @@ export function gatherGroups(t: ImportTable): ImportTable {
     const rs = groups.get(k)!;
     const plain = rs.find((r) => {
       const a = articleOf(t, r);
-      return !a.parts.length && !a.mode;
+      return !a.parts.length && !a.mode && !a.measure;
     });
     idx.push(...(plain != null ? [plain, ...rs.filter((r) => r !== plain)] : rs));
   }
@@ -507,7 +520,7 @@ export function substituteLamps(t0: ImportTable, cat: CatalogLamp[], measures: M
     const base = articleOf(t, r).base;
     const have = new Set<string>();
     t.rows.forEach((_, i) => {
-      if (i === r || heads[i] !== r) return;
+      if (i === r || heads[i] !== r || rowKind(t, i, heads) === 'measure') return;
       const l = lampOfCat(t, i, cat);
       have.add(`${lc(l.lamp)}|${accKey(l.acc)}`);
     });

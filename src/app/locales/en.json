@@ -679,6 +679,8 @@
     "msg": {
       "noColumn": "The table has no {{col}} column",
       "noArticle": "No article number",
+      "measureRow": "Measurement — LOR source for lamp rows; not written to the output",
+      "noLor": "No LOR (LightOutputRatio) — luminaire flux cannot be calculated",
       "noSource": "No file with this article among the sources",
       "bothFormats": "Both IES and LDT exist — LDT is used ({{file}})",
       "badSymmetry": "SymmetryIndicator must be 0…4 (now “{{v}}”)",
@@ -802,7 +804,9 @@
       "LampNumber": "Lamp article",
       "MaxDirection": "Where to turn the intensity maximum (rotation in 90° steps before symmetrisation; housing turns with it): 0 — to C0 (+X), wall washers; 90 — to C90 (+Y), road luminaires. Empty — no rotation"
     },
+    "measureHint": "From the measurement file (angle from the file name)",
     "grp": {
+      "measures": "measurements: {{m}} · lamps: {{n}}",
       "lamps": "lamps: {{n}}",
       "modes": "modes: {{n}}",
       "configs": "configurations: {{n}}"
@@ -844,6 +848,8 @@
       "needSocket": "No socket",
       "badLor": "Invalid LOR",
       "noArticle": "No article",
+      "measureRow": "Measurement",
+      "noLor": "No LOR",
       "cctNeeded": "Set CCTs missing",
       "cctRepeat": "Set CCTs repeat",
       "badSets": "Invalid number of sets",

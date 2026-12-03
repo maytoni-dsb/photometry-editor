@@ -679,6 +679,8 @@
     "msg": {
       "noColumn": "Die Tabelle hat keine Spalte {{col}}",
       "noArticle": "Keine Artikelnummer",
+      "measureRow": "Messung — LOR-Quelle für Lampenzeilen; wird nicht geschrieben",
+      "noLor": "Kein LOR (LightOutputRatio) — Leuchtenstrom nicht berechenbar",
       "noSource": "Keine Datei mit diesem Artikel unter den Quellen",
       "bothFormats": "IES und LDT vorhanden — LDT wird verwendet ({{file}})",
       "badSymmetry": "SymmetryIndicator muss 0…4 sein (jetzt „{{v}}“)",
@@ -802,7 +804,9 @@
       "LampNumber": "Lampenartikel",
       "MaxDirection": "Wohin das Lichtstärkemaximum drehen (in 90°-Schritten vor der Symmetrierung; Gehäuse dreht mit): 0 — nach C0 (+X), Wandfluter; 90 — nach C90 (+Y), Straßenleuchten. Leer — nicht drehen"
     },
+    "measureHint": "Aus der Messdatei (Winkel aus dem Dateinamen)",
     "grp": {
+      "measures": "Messungen: {{m}} · Lampen: {{n}}",
       "lamps": "Lampen: {{n}}",
       "modes": "Modi: {{n}}",
       "configs": "Ausstattungen: {{n}}"
@@ -844,6 +848,8 @@
       "needSocket": "Kein Sockel",
       "badLor": "Ungültiger LOR",
       "noArticle": "Kein Artikel",
+      "measureRow": "Messung",
+      "noLor": "Kein LOR",
       "cctNeeded": "Farbtemperaturen fehlen",
       "cctRepeat": "Farbtemperaturen wiederholen sich",
       "badSets": "Ungültige Anzahl der Bestückungen",

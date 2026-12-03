@@ -16,6 +16,7 @@ import {
   reorderRows,
   guessSocket,
   inferLinks,
+  joinArticle,
   lampAngles,
   lampOf,
   LIGHT_COLUMNS,
@@ -107,7 +108,7 @@ export interface OutputPlan {
 export interface RowPlan {
   row: number;
   article: string;
-  /** base — светильник под лампу: файла не даёт. */
+  /** base — светильник под лампу или измерение «~ угол»: файла не даёт. */
   status: 'ok' | 'warning' | 'error' | 'empty' | 'base';
   kind: RowKind;
   messages: RowMessage[];
@@ -240,6 +241,14 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
     if (col) warn('groupDiff', col, { row: ctx.heads[row] + 1 });
   }
 
+  // измерение «<артикул> ~ <угол>» (v0.41): строка своего файла — источник КПД ламп, в результат не пишется
+  if (kind === 'measure') {
+    if (!useSource(t.files?.[row] || article.toLowerCase())) err('noSource', 'LuminaireNumber');
+    else msgs.push({ level: 'info', code: 'measureRow' });
+    plan.status = msgs.some((m) => m.level === 'error') ? 'error' : msgs.some((m) => m.level === 'warning') ? 'warning' : 'base';
+    return plan;
+  }
+
   // светильник под лампу: файла не даёт, проверяются только общие поля
   if (kind === 'lampHead') {
     if (list0?.length) msgs.push({ level: 'info', code: 'measures', params: { list: list0.map((m) => `${m.angle}°${m.acc.length ? ` + ${m.acc.join(' + ')}` : ''}`).join(', ') } });
@@ -265,10 +274,19 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
     }
     const lor = g('LightOutputRatio');
     if (lor !== '' && !(num(lor) > 0 && num(lor) <= 1.5)) err('badLor', 'LightOutputRatio', { v: lor });
+    else if (lor === '' && !measureErr && !(num(g('LuminousFlux')) > 0)) {
+      // КПД нет (измерение — абсолютная фотометрия): поток не посчитать, ошибка потока не дублируется
+      err('noLor', 'LightOutputRatio');
+      measureErr = true;
+    }
   } else {
     const key = t.files?.[row] || article.toLowerCase();
     if (key && !useSource(key)) {
-      if (list0?.length) err('needSocket', 'LampSocket');
+      if (list0?.length) {
+        // светильник под лампу без цоколя: поток не нужен, ошибка потока не дублируется
+        err('needSocket', 'LampSocket');
+        measureErr = true;
+      }
       else err('noSource', 'LuminaireNumber');
     }
   }
@@ -584,7 +602,9 @@ export const lorOfGroups =
 /**
  * Таблица по группам файлов: строка на артикул, ID — по порядку. Строки одного базового артикула — подряд,
  * общие поля — из первой строки группы (расхождения в файлах — предупреждение). Измерения ламповых светильников
- * («<артикул> ~ <угол>») дают одну строку — светильник под лампу; с каталогом ламп сразу подставляются лампы.
+ * («<артикул> ~ <угол>»): строка светильника под лампу (одна на артикул, файла не даёт) и строка на каждое
+ * измерение (v0.41: угол из имени — в LampBeamAngle, КПД файла — в LightOutputRatio; в результат не пишется);
+ * с каталогом ламп сразу подставляются лампы.
  */
 export function tableFromSources(groups: Map<string, SourceGroup>, catalog?: CatalogLamp[] | null): ImportTable {
   const columns = [...IMPORT_COLUMNS];
@@ -598,13 +618,22 @@ export function tableFromSources(groups: Map<string, SourceGroup>, catalog?: Cat
     const ms = parseMeasure(g.base);
     if (ms) {
       const k = ms.base.toLowerCase();
-      if (lampHeads.has(k)) continue;
-      lampHeads.add(k);
-      const r = rowFromPhotometry(f.photometry, ms.base, columns);
-      for (const c of LIGHT_COLUMNS) r[ci(c)] = '';
-      r[ci('LampSocket')] = guessSocket(ms.base, ...f.photometry.lamps.map((l) => l.type));
-      rows.push(r);
-      files.push('');
+      const socket = guessSocket(ms.base, ...f.photometry.lamps.map((l) => l.type));
+      if (!lampHeads.has(k)) {
+        lampHeads.add(k);
+        const r = rowFromPhotometry(f.photometry, ms.base, columns);
+        for (const c of LIGHT_COLUMNS) r[ci(c)] = '';
+        r[ci('LampSocket')] = socket;
+        rows.push(r);
+        files.push('');
+      }
+      const m = rowFromPhotometry(f.photometry, joinArticle({ base: ms.base, measure: trimNum(ms.angle, 1), parts: ms.acc, mode: '' }), columns);
+      const lor = summarize(f.photometry).lor;
+      m[ci('LampSocket')] = socket;
+      m[ci('LampBeamAngle')] = trimNum(ms.angle, 1);
+      m[ci('LightOutputRatio')] = lor != null ? trimNum(lor / 100, 3) : '';
+      rows.push(m);
+      files.push(g.key);
       continue;
     }
     rows.push(rowFromPhotometry(f.photometry, g.base, columns));
@@ -616,7 +645,8 @@ export function tableFromSources(groups: Map<string, SourceGroup>, catalog?: Cat
     ...t,
     unlinked: t.rows.map(() => []),
     diverged: t.rows.map((_, r) =>
-      heads[r] === r ? {} : Object.fromEntries(COMMON_COLUMNS.filter((c) => cell(t, r, c) !== cell(t, heads[r], c)).map((c) => [c.toLowerCase(), cell(t, r, c)])),
+      // измерения в результат не пишутся — расхождения их общих полей не важны
+      heads[r] === r || rowKind(t, r, heads) === 'measure' ? {} : Object.fromEntries(COMMON_COLUMNS.filter((c) => cell(t, r, c) !== cell(t, heads[r], c)).map((c) => [c.toLowerCase(), cell(t, r, c)])),
     ),
   };
   t = syncGroups(t);

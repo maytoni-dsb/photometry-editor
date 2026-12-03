@@ -176,7 +176,7 @@ const matchFilter = (v: string, f: string) => {
   }
   return v.toLowerCase().includes(f.trim().toLowerCase());
 };
-const DEF_W: Record<string, number> = { file: 190, base: 170, parts: 210, mode: 90 };
+const DEF_W: Record<string, number> = { file: 190, base: 220, parts: 210, mode: 90 };
 
 /** Значок состояния строки. */
 function StatusIcon({ s }: { s: RowPlan['status'] }) {
@@ -588,8 +588,10 @@ export function TableBatch({ openFiles, folder }: Props) {
       const st = plans[i]?.status;
       if (st === 'ok' || st === 'warning' || st === 'error') c[st]++;
     }
-    const kind = plans[r]?.kind === 'lampHead' ? 'lamps' : rs.every((i) => !art(i).parts.length) ? 'modes' : 'configs';
-    return `${t(`tbl.grp.${kind}`, { n: rs.length })} · ✓${c.ok}${c.warning ? ` ⚠${c.warning}` : ''}${c.error ? ` ✕${c.error}` : ''}`;
+    const nm = rs.filter((i) => plans[i]?.kind === 'measure').length;
+    const kind = nm ? 'measures' : plans[r]?.kind === 'lampHead' ? 'lamps' : rs.every((i) => !art(i).parts.length) ? 'modes' : 'configs';
+    const st = c.ok + c.warning + c.error ? ` · ✓${c.ok}${c.warning ? ` ⚠${c.warning}` : ''}${c.error ? ` ✕${c.error}` : ''}` : '';
+    return `${t(`tbl.grp.${kind}`, { n: rs.length - nm, m: nm })}${st}`;
   };
   const toggleGroup = (r: number) => {
     const k = gkey(r);
@@ -635,11 +637,14 @@ export function TableBatch({ openFiles, folder }: Props) {
     const head = heads[r] === r;
     if (col.kind === 'file') return { edit: kind === 'led' && !!groups, cls: 'tfile' };
     if (col.kind === 'base') return head ? { edit: true, cls: '' } : { edit: false, cls: 'tdim' };
+    // измерение «~ угол» (v0.41): артикул, комплектующие и световые поля — из файла, не правятся
+    if (kind === 'measure' && (col.kind === 'parts' || col.kind === 'mode')) return { edit: false, cls: 'tmeas' };
     if (col.kind === 'parts' || col.kind === 'mode') return { edit: true, cls: '' };
     const n = col.name;
     if (COMMON.has(n) && !head) {
       return table?.unlinked?.[r]?.includes(n) ? { edit: true, cls: 'tunl', unlinked: true } : { edit: false, cls: 'tinh', inherit: true };
     }
+    if (kind === 'measure') return { edit: false, cls: 'tmeas' };
     if (kind === 'lampHead' && LIGHT.has(n)) return { edit: false, cls: 'tna' };
     if (kind === 'led' && (n === 'lampbeamangle' || n === 'lightoutputratio')) return { edit: false, cls: 'tna' };
     if (kind === 'lamp' && catalog && art(r).parts.some((p) => findLamp(catalog.lamps, p))) {
@@ -767,7 +772,7 @@ export function TableBatch({ openFiles, folder }: Props) {
       y,
       items: [
         { label: t('tbl.menu.addConfig'), onClick: () => addConfig(r) },
-        { label: t('tbl.menu.addMode'), onClick: () => addMode(r) },
+        { label: t('tbl.menu.addMode'), onClick: () => addMode(r), disabled: plans[r]?.kind === 'measure' },
         { label: t('tbl.menu.addArticle'), onClick: () => addArticle(r) },
         ...(hasUnl ? [{ label: t('tbl.menu.relink'), onClick: () => relink(r), sep: true }] : []),
         { label: t('tbl.menu.delete'), onClick: () => delRows(r), sep: !hasUnl },
@@ -1081,6 +1086,14 @@ export function TableBatch({ openFiles, folder }: Props) {
         </>
       );
     }
+    if (col.kind === 'base' && art(r).measure) {
+      return (
+        <>
+          {art(r).base}
+          <span className="tmeasure"> ~ {art(r).measure}°</span>
+        </>
+      );
+    }
     if (col.kind === 'parts') return art(r).parts.map((p, i) => <span key={i} className="tpart">{p}</span>);
     if (col.kind === 'mode') {
       const m = art(r).mode;
@@ -1284,7 +1297,7 @@ export function TableBatch({ openFiles, folder }: Props) {
                         const inf = info(r, col);
                         const bad = errCols.get(col.kind === 'data' ? col.name : col.kind);
                         const isEdit = edit && edit.r === r && edit.col === col.id;
-                        const title = bad?.text ?? (inf.inherit ? t('tbl.inheritHint') : inf.unlinked ? t('tbl.unlinkedHint') : col.kind === 'file' ? pl.messages.filter((m) => m.level === 'info').map(msgText).join('\n') || pl.source : inf.cls === 'tcat' ? t('tbl.cat.fromCatalog') : inf.cls === 'tcalc' ? t('tbl.cat.calc') : undefined);
+                        const title = bad?.text ?? (inf.inherit ? t('tbl.inheritHint') : inf.unlinked ? t('tbl.unlinkedHint') : col.kind === 'file' ? pl.messages.filter((m) => m.level === 'info').map(msgText).join('\n') || pl.source : inf.cls === 'tcat' ? t('tbl.cat.fromCatalog') : inf.cls === 'tmeas' ? t('tbl.measureHint') : inf.cls === 'tcalc' ? t('tbl.cat.calc') : undefined);
                         const cls = [
                           col.id in leftOf ? 'tstick' : '',
                           col.id === 'base' ? 'tlast' : '',
