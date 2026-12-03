@@ -9,12 +9,11 @@ import { UserDialog } from './components/UserDialog';
 import { SaveDialog, type SavedAs } from './components/SaveDialog';
 import { getUser, setUser } from './user';
 import { MenuBar, type Menu, type MenuItem } from './components/MenuBar';
-import { ChartPanel, layoutPatch } from './components/ChartPanel';
+import { layoutPatch } from './components/ChartPanel';
 import { IntensityTable } from './components/IntensityTable';
 import { Passport } from './components/Passport';
 import { MaytoniLogo } from './components/MaytoniLogo';
 import { StyleEditor } from './components/StyleEditor';
-import { Body3DTab } from './components/Body3DTab';
 import { BatchPanel, type BatchInputFile, type BatchPreset } from './components/BatchPanel';
 import { droppedFiles } from './drop';
 import { Sidebar } from './components/Sidebar';
@@ -40,12 +39,13 @@ import { applyStep, baseName, deleteCurrent, isModified, liveChain, jumpTo, newD
 import { applyWork, patchWork, workFrom, OpError, type Issue, type MirrorPlane, type OpSpec, type Photometry, type Work } from '../core/index';
 import { loadFonts, type LoadedFonts } from './fonts';
 import { CalcTab } from './components/CalcTab';
+import { OverviewTab, type OverviewDetail } from './components/OverviewTab';
 import { LANGS } from './i18n';
 import { load, save } from './storage';
 
-type Tab = 'passport' | 'table' | 'polar' | 'linear' | 'body' | 'ops' | 'calc';
+type Tab = 'passport' | 'overview' | 'table' | 'ops' | 'calc';
 type Theme = 'system' | 'light' | 'dark';
-const TABS: Tab[] = ['passport', 'ops', 'table', 'polar', 'linear', 'body', 'calc'];
+const TABS: Tab[] = ['passport', 'overview', 'ops', 'table', 'calc'];
 
 /** Настройки графиков, общие для всех файлов. planes = null — плоскости по умолчанию для файла. */
 export interface ChartSettings extends Omit<ChartOptions, 'planes'> {
@@ -78,7 +78,13 @@ export default function App() {
   const { t, i18n } = useTranslation();
   const [files, setFiles] = useState<OpenFile[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>(() => load<Tab>('tab', 'passport'));
+  const [tab, setTab] = useState<Tab>(() => {
+    const v = load<string>('tab', 'passport');
+    // до v0.40 — отдельные вкладки графиков; теперь они на «Обзоре»
+    if (v === 'polar' || v === 'linear' || v === 'body') return 'overview';
+    return (TABS as string[]).includes(v) ? (v as Tab) : 'passport';
+  });
+  const [ovDetail, setOvDetail] = useState<OverviewDetail>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const [settings, setSettings] = useState<ChartSettings>(initialSettings);
@@ -461,7 +467,7 @@ export default function App() {
     const i = Math.max(0, files.findIndex((f) => f.id === activeId));
     setActiveId(files[(i + d + files.length) % files.length].id);
   };
-  const isChart = !!active && (tab === 'polar' || tab === 'linear');
+  const isChart = !!active && tab === 'overview' && (ovDetail === 'polar' || ovDetail === 'linear');
   const applyPreset = (id: string) => {
     const pr = STYLE_PRESETS.find((x) => x.id === id);
     if (pr) {
@@ -493,7 +499,7 @@ export default function App() {
     } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       doRedo();
-    } else if (mod && !e.shiftKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key) && active) {
+    } else if (mod && !e.shiftKey && ['1', '2', '3', '4', '5'].includes(e.key) && active) {
       e.preventDefault();
       setTab(TABS[Number(e.key) - 1]);
     } else if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
@@ -777,7 +783,6 @@ export default function App() {
                     <Passport file={active} onPatch={patchActive} onOp={opActive} />
                 )}
                 {tab === 'table' && <IntensityTable file={active} onEdit={editCell} onOp={opActive} />}
-                {tab === 'body' && <Body3DTab file={active} settings={settings} />}
                 {tab === 'calc' && <CalcTab file={active} />}
                 {tab === 'ops' && (
                   <OpsPanel
@@ -813,9 +818,8 @@ export default function App() {
                     }}
                   />
                 )}
-                {(tab === 'polar' || tab === 'linear') && (
-                  <ChartPanel
-                    kind={tab}
+                {tab === 'overview' && (
+                  <OverviewTab
                     file={active}
                     settings={settings}
                     onSettings={setSettings}
@@ -823,6 +827,8 @@ export default function App() {
                     onStyle={setStyle}
                     fonts={fonts}
                     onFonts={setFonts}
+                    detail={ovDetail}
+                    onDetail={setOvDetail}
                   />
                 )}
               </div>

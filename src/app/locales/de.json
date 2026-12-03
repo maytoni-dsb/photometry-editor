@@ -43,6 +43,7 @@
   },
   "tabs": {
     "passport": "Datenblatt",
+    "overview": "Übersicht",
     "table": "Lichtstärketabelle",
     "polar": "Polar-LVK",
     "linear": "Kartesische LVK",
@@ -175,7 +176,9 @@
     "lm": "lm",
     "lmw": "lm/W",
     "w": "W",
-    "mm": "mm"
+    "mm": "mm",
+    "m": "m",
+    "lx": "lx"
   },
   "chart": {
     "settings": "Diagrammeinstellungen",
@@ -947,5 +950,19 @@
     "room": "Raum",
     "drTitle": "Direktanteile DR (LDT-Zeile)",
     "drNote": "Anteil des unteren Lichtstroms, der direkt auf die Nutzebene fällt, je Raumindex k (CIE 52: Räume und Leuchtenanordnungen 2×1 … 10×6). Wird beim Speichern automatisch in die LDT geschrieben."
+  },
+  "overview": {
+    "open": "Detailansicht",
+    "polar": "Polar-LVK",
+    "linear": "Kartesische LVK",
+    "body": "3D-Körper",
+    "iso": "Isoluxdiagramm",
+    "cone": "Lichtkegel",
+    "height": "Höhe",
+    "peakE": "Emax",
+    "flux": "Lichtstrom",
+    "coneNote": "Beleuchtungsstärke in der Lichtfleckmitte (Achse, γ 0°) und Durchmesser nach Halbstreuwinkel (50 % vom Maximum).",
+    "coneNotRound": "Der Lichtkegel wird nur für rotationssymmetrische Leuchten dargestellt (Lichtstärke weicht zwischen den C-Ebenen höchstens 5 % ab). Diese Verteilung ist asymmetrisch.",
+    "beamShort": "Halbstreuwinkel"
   }
 }

@@ -43,6 +43,7 @@
   },
   "tabs": {
     "passport": "Data sheet",
+    "overview": "Overview",
     "table": "Intensity table",
     "polar": "Polar curve",
     "linear": "Cartesian",
@@ -175,7 +176,9 @@
     "lm": "lm",
     "lmw": "lm/W",
     "w": "W",
-    "mm": "mm"
+    "mm": "mm",
+    "m": "m",
+    "lx": "lx"
   },
   "chart": {
     "settings": "Chart settings",
@@ -947,5 +950,19 @@
     "room": "Room",
     "drTitle": "Direct ratios (LDT line DR)",
     "drNote": "Share of downward flux falling directly on the working plane per room index k (CIE 52 rooms and luminaire arrays 2×1 … 10×6). Written to the LDT automatically on save."
+  },
+  "overview": {
+    "open": "Open in detail",
+    "polar": "Polar curve",
+    "linear": "Cartesian curve",
+    "body": "3D body",
+    "iso": "Isolux plot",
+    "cone": "Light cone",
+    "height": "Height",
+    "peakE": "Emax",
+    "flux": "Flux",
+    "coneNote": "Illuminance at the spot centre (on axis, γ 0°) and spot diameter by beam angle (50 % of maximum).",
+    "coneNotRound": "The light cone is shown only for rotationally symmetric luminaires (intensity differs by no more than 5 % between C-planes). This distribution is asymmetric.",
+    "beamShort": "Beam angle"
   }
 }
