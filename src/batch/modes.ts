@@ -335,12 +335,14 @@ export interface Skipped {
 
 /**
  * Этап 2: для каждого измерения без ошибок — лампы каталога того же цоколя и того же угла (±0,5°). Таблица —
- * в колонках светодиодной ImportData и скрытой колонке LightOutputRatio (для КПД в файле); `files` — файл измерения.
+ * в колонках светодиодной ImportData и скрытых LightOutputRatio (КПД в файле) и FileArticle (артикул в файле —
+ * без лампы); `files` — файл измерения.
  * LuminaireNumber — «<артикул> + <лампа>», LampType — «LED / <лампа>», NumberOfLampSets — 1, NumberOfLamps — из
  * измерения, LuminousFlux = поток лампы × КПД × число ламп, CCT / CRI — из каталога, Power = мощность лампы × число ламп.
  */
 export function lampStage2(t1: ImportTable, plans1: RowPlan[], cat: CatalogLamp[]): { table: ImportTable; skipped: Skipped[] } {
-  const t: ImportTable = { columns: [...LED_COLUMNS, 'LightOutputRatio'], rows: [], files: [] };
+  // скрытые колонки: КПД (для файла) и артикул в файле — без « + <лампа>» (имя файла — с лампой)
+  const t: ImportTable = { columns: [...LED_COLUMNS, 'LightOutputRatio', 'FileArticle'], rows: [], files: [] };
   const heads = lampHeads(t1);
   const skipped: Skipped[] = [];
   const g = (r: number, c: ImportColumn) => cell(t1, r, c);
@@ -379,6 +381,7 @@ export function lampStage2(t1: ImportTable, plans1: RowPlan[], cat: CatalogLamp[
         put('CRI', l.cri ?? '');
         put('Power', l.watts != null ? fmt(l.watts * n, 2) : '');
         put('LightOutputRatio', fmt(lor, 4));
+        put('FileArticle', g(h, 'LuminaireNumber'));
         t.rows.push(row);
         t.files!.push(t1.files?.[r] ?? '');
       }

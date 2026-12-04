@@ -65,6 +65,8 @@ export const IMPORT_COLUMNS = [
   // v0.43: ламповый режим, этап 1 — поток светильника (из файла измерения) и поток ламп измерения
   'LuminaireFlux',
   'LampFlux',
+  // v0.44: артикул в файле, если он не равен LuminaireNumber (этап 2 ламповых: «A + 3007» → в файле «A»; скрытая)
+  'FileArticle',
   // v0.35: направление максимума силы света (0 — C0, 90 — C90), поворот кратно 90° до симметрирования
   'MaxDirection',
 ] as const;
@@ -484,7 +486,7 @@ export function applyRow(p0: Photometry, t: ImportTable, row: number, set: numbe
   const name = g('LuminaireName');
   if (company) q.meta.manufacturer = company;
   if (name) q.meta.luminaireName = name;
-  q.meta.article = g('LuminaireNumber');
+  q.meta.article = g('FileArticle') || g('LuminaireNumber');
   q.luminaire = dims(g('LuminaireLength'), g('LuminaireWidth'), g('LuminaireHeight'), q.luminaire);
   const lum = dims(g('LEOlength'), g('LEOwidth'), '', q.luminous);
   q.luminous = { ...lum, height: q.luminous.height };

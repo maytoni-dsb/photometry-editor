@@ -15,6 +15,7 @@ import {
   type Photometry,
   type Symmetry,
 } from './model';
+import { computeFlux } from './flux';
 import { decodeBytes, fmt, fmtSig, splitLines, tokenize } from './text';
 
 const KNOWN: Record<string, keyof Photometry['meta']> = {
@@ -238,6 +239,12 @@ export interface WriteIesOptions {
    * нет размеров корпуса — отверстие), 'luminous' — световое отверстие (как в LM-63).
    */
   dims?: IesDims;
+  /**
+   * Множитель сил света (3-е число строки после TILT): 'one' — 1, числа — канделы (по умолчанию);
+   * 'luminaireKlm' — числа на 1000 лм потока светильника, множитель = поток светильника / 1000 (оформление MAYTONI
+   * с v0.44 — числа совпадают с LDT, где силы света отнесены к потоку светильника, а строка 24 = КПД).
+   */
+  multiplier?: 'one' | 'luminaireKlm';
 }
 
 export type IesDims = 'housing' | 'luminous';
@@ -328,12 +335,20 @@ export function writeIES(p: Photometry, opts: WriteIesOptions = {}): string {
   const lumens = p.absolute || !lamp || lamp.flux == null ? -1 : lamp.flux / nLamps;
   const ptype = p.photometryType === 'C' ? 1 : p.photometryType === 'B' ? 2 : 3;
   const watts = luminaireWatts(p) ?? 0;
+  // множитель: поток светильника / 1000 так же, как в LDT (КПД округлён до 4 знаков) — числа файлов совпадают
+  let mult = 1;
+  if (opts.multiplier === 'luminaireKlm') {
+    const total = p.photometryType === 'C' ? computeFlux(p).total : 0;
+    const lampTotal = lumens > 0 ? lumens * nLamps : 0;
+    const raw = lampTotal > 0 && total > 0 ? (lampTotal * Number((total / lampTotal).toFixed(4))) / 1000 : total / 1000;
+    if (raw > 0) mult = Number(raw.toPrecision(6));
+  }
   out.push(
-    [nLamps, lumens === -1 ? '-1' : fmt(lumens, 3), '1', p.vAngles.length, hAngles.length, ptype, 2, fmt(w, 4), fmt(l, 4), fmt(h, 4)].join(' '),
+    [nLamps, lumens === -1 ? '-1' : fmt(lumens, 3), mult === 1 ? '1' : String(mult), p.vAngles.length, hAngles.length, ptype, 2, fmt(w, 4), fmt(l, 4), fmt(h, 4)].join(' '),
   );
   out.push(`${fmt(p.ies?.ballastFactor ?? 1, 4)} ${fmt(p.ies?.fileGenerationType ?? 1, 5)} ${fmt(watts, 3)}`);
   out.push(...wrapValues(p.vAngles.map((x) => fmt(x))));
   out.push(...wrapValues(hAngles.map((x) => fmt(x))));
-  for (const row of candela) out.push(...wrapValues(row.map((x) => fmtSig(x))));
+  for (const row of candela) out.push(...wrapValues(row.map((x) => fmtSig(x / mult))));
   return out.join(nl) + nl;
 }

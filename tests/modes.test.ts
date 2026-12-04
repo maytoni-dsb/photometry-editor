@@ -163,3 +163,37 @@ describe('ламповые', () => {
     expect(summarize(q).lor).toBeCloseTo(lor2 * 100, 1);
   });
 });
+
+describe('оформление v0.44: числа LDT и IES совпадают', () => {
+  const rawOf = (text: string, n: number) => text.trim().split(/\s+/).slice(-n).map(Number);
+  it.each([
+    ['относительная (лампы)', false],
+    ['абсолютная (LED)', true],
+  ])('%s', async (_, absolute) => {
+    const { houseIES, houseLDT } = await import('../src/batch/house');
+    const { parseFile } = await import('../src/core/index');
+    const p = makeC(lambert, { cStep: 30, gStep: 5, flux: 1000 });
+    p.symmetry = 'axial';
+    if (absolute) {
+      p.absolute = true;
+      p.lamps = [{ count: 1, flux: null, type: 'LED', cct: '3000', cri: '90', watts: 10 }];
+    } else {
+      // КПД 0,8: силы света даны для ламп 2 × 600 лм
+      const k = (0.8 * 1200) / summarize(p).flux.total;
+      p.candela = p.candela.map((r) => r.map((x) => x * k));
+      p.lamps = [{ count: 2, flux: 1200, type: 'LED / 3007', cct: '3000', cri: '90', watts: 16 }];
+    }
+    const ctx = { user: '', version: 'test' };
+    const ldt = houseLDT(p, ctx, 'x.ldt');
+    const ies = houseIES(p, ctx);
+    const n = p.vAngles.length;
+    expect(rawOf(ldt, n)).toEqual(rawOf(ies, n));
+    const l24 = ldt.split(/\r?\n/)[23];
+    expect(l24).toBe(absolute ? '1.000' : '0.8000');
+    const a = parseFile(new TextEncoder().encode(ldt), 'x.ldt').photometry;
+    const b = parseFile(new TextEncoder().encode(ies), 'x.ies').photometry;
+    const total = absolute ? summarize(p).flux.total : 960;
+    expect(summarize(a).flux.total).toBeCloseTo(total, 0);
+    expect(summarize(b).flux.total).toBeCloseTo(total, 0);
+  });
+});

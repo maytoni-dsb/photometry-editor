@@ -209,6 +209,11 @@ export interface WriteLdtOptions {
   lineEnding?: 'LF' | 'CRLF';
   /** Значение строки 11 (имя файла). */
   fileName?: string;
+  /**
+   * К чему отнесены силы света (cd/klm): 'lamp' — к потоку ламп, строка 24 = 1 (по умолчанию); 'luminaire' — к потоку
+   * светильника, строка 24 = КПД (доля; оформление MAYTONI с v0.44 — числа совпадают с IES, см. WriteIesOptions.multiplier).
+   */
+  intensityNorm?: 'lamp' | 'luminaire';
 }
 
 export interface WriteLdtResult {
@@ -286,7 +291,10 @@ export function writeLDT(p: Photometry, opts: WriteLdtOptions = {}): WriteLdtRes
       sets[0].flux = lampFlux;
     }
   }
-  const toRel = lampFlux > 0 ? 1000 / lampFlux : 1;
+  // силы света — cd/klm потока ламп; 'luminaire' — cd/klm потока светильника, КПД — множителем в строке 24
+  // (числа считаются через округлённый множитель: произведение — точно сила света)
+  const cfli = opts.intensityNorm === 'luminaire' && !p.absolute && lampFlux > 0 && flux.total > 0 ? Number((flux.total / lampFlux).toFixed(4)) : 1;
+  const toRel = lampFlux > 0 ? 1000 / lampFlux / cfli : 1;
   const dff = flux.total > 0 ? (flux.down / flux.total) * 100 : 0;
   const lorl = p.absolute ? 100 : lampFlux > 0 ? (flux.total / lampFlux) * 100 : 100;
 
@@ -320,7 +328,7 @@ export function writeLDT(p: Photometry, opts: WriteLdtOptions = {}): WriteLdtRes
     ...heights.map((x) => fmt(x, 1)),
     fmtFixed(dff, 1),
     fmtFixed(lorl, 1),
-    '1.000',
+    cfli === 1 ? '1.000' : cfli.toFixed(4),
     fmtFixed(p.ldt?.measurementTilt ?? 0, 1),
     String(sets.length),
   ];

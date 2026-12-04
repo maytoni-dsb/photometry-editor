@@ -83,7 +83,8 @@ export function houseIesKeywords(p: Photometry, ctx: HouseContext): Array<[strin
 /** Текст IES по правилам оформления. */
 export function houseIES(p: Photometry, ctx: HouseContext, opts: WriteIesOptions = {}): string {
   const q = applyHouse(forWrite(p), ctx);
-  return writeIES(q, { lineEnding: 'CRLF', ...opts, dims: opts.dims ?? ctx.iesDims ?? 'housing', keywords: houseIesKeywords(q, ctx) });
+  // v0.44: числа — на 1000 лм потока светильника, множитель = поток / 1000 (как строка 24 LDT — числа совпадают)
+  return writeIES(q, { lineEnding: 'CRLF', multiplier: 'luminaireKlm', ...opts, dims: opts.dims ?? ctx.iesDims ?? 'housing', keywords: houseIesKeywords(q, ctx) });
 }
 
 /** Во сколько раз длина должна превосходить ширину, чтобы светильник считался линейным (Ityp 2). */
@@ -105,5 +106,6 @@ export function ldtTypeIndicator(p: Photometry): 1 | 2 | 3 {
 export function houseLDT(p: Photometry, ctx: HouseContext, fileName: string, ityp?: number): string {
   const q = applyHouse(forWrite(p), ctx);
   q.ldt!.ityp = ityp != null && [1, 2, 3].includes(ityp) ? ityp : ldtTypeIndicator(q);
-  return writeLDT(q, { lineEnding: 'CRLF', fileName }).text;
+  // v0.44: силы света — на 1000 лм потока светильника, строка 24 — КПД (как в скриптах заказчика)
+  return writeLDT(q, { lineEnding: 'CRLF', fileName, intensityNorm: 'luminaire' }).text;
 }
