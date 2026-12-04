@@ -190,6 +190,7 @@ describe('оформление v0.44: числа LDT и IES совпадают',
     expect(rawOf(ldt, n)).toEqual(rawOf(ies, n));
     const l24 = ldt.split(/\r?\n/)[23];
     expect(l24).toBe(absolute ? '1.000' : '0.8000');
+    expect(ldt.split(/\r?\n/)[22]).toBe(absolute ? '100.0' : '80.00');
     const a = parseFile(new TextEncoder().encode(ldt), 'x.ldt').photometry;
     const b = parseFile(new TextEncoder().encode(ies), 'x.ies').photometry;
     const total = absolute ? summarize(p).flux.total : 960;

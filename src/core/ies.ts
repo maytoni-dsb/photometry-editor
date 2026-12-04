@@ -340,7 +340,7 @@ export function writeIES(p: Photometry, opts: WriteIesOptions = {}): string {
   if (opts.multiplier === 'luminaireKlm') {
     const total = p.photometryType === 'C' ? computeFlux(p).total : 0;
     const lampTotal = lumens > 0 ? lumens * nLamps : 0;
-    const raw = lampTotal > 0 && total > 0 ? (lampTotal * Number((total / lampTotal).toFixed(4))) / 1000 : total / 1000;
+    const raw = lampTotal > 0 && total > 0 ? (lampTotal * Number((total / lampTotal).toPrecision(4))) / 1000 : total / 1000;
     if (raw > 0) mult = Number(raw.toPrecision(6));
   }
   out.push(

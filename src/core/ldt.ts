@@ -293,10 +293,12 @@ export function writeLDT(p: Photometry, opts: WriteLdtOptions = {}): WriteLdtRes
   }
   // силы света — cd/klm потока ламп; 'luminaire' — cd/klm потока светильника, КПД — множителем в строке 24
   // (числа считаются через округлённый множитель: произведение — точно сила света)
-  const cfli = opts.intensityNorm === 'luminaire' && !p.absolute && lampFlux > 0 && flux.total > 0 ? Number((flux.total / lampFlux).toFixed(4)) : 1;
+  // КПД — 4 значащие цифры, одинаково в строках 23 (%) и 24 (доля): 98.30 / 0.9830 (v0.45)
+  const lor4 = lampFlux > 0 && flux.total > 0 && !p.absolute ? Number((flux.total / lampFlux).toPrecision(4)) : 1;
+  const cfli = opts.intensityNorm === 'luminaire' ? lor4 : 1;
   const toRel = lampFlux > 0 ? 1000 / lampFlux / cfli : 1;
   const dff = flux.total > 0 ? (flux.down / flux.total) * 100 : 0;
-  const lorl = p.absolute ? 100 : lampFlux > 0 ? (flux.total / lampFlux) * 100 : 100;
+  const lorl = lor4 * 100;
 
   const ityp0 = p.ldt?.ityp;
   const ityp = ityp0 != null && [0, 1, 2, 3].includes(ityp0) ? ityp0 : sym === 'axial' ? 1 : 3;
@@ -327,8 +329,8 @@ export function writeLDT(p: Photometry, opts: WriteLdtOptions = {}): WriteLdtRes
     fmt(lum.shape === 'circle' ? 0 : lum.width, 1),
     ...heights.map((x) => fmt(x, 1)),
     fmtFixed(dff, 1),
-    fmtFixed(lorl, 1),
-    cfli === 1 ? '1.000' : cfli.toFixed(4),
+    lorl.toPrecision(4),
+    cfli.toPrecision(4),
     fmtFixed(p.ldt?.measurementTilt ?? 0, 1),
     String(sets.length),
   ];
