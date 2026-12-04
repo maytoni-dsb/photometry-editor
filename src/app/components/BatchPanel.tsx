@@ -23,8 +23,12 @@ import { IesDimsToggle } from './IesDimsToggle';
 export type BatchPreset = 'all' | 'convert' | 'variants' | 'charts' | 'summary';
 
 /** Режимы окна: по таблице ImportData, сценарий (цепочка операций), экспорт графики. */
-export type BatchMode = 'table' | 'scenario' | 'charts';
-const MODES: BatchMode[] = ['table', 'scenario', 'charts'];
+/**
+ * v0.43: окно «Пакетная обработка» — два режима таблицы (светодиодные / ламповые светильники); «Экспорт графики» —
+ * отдельное окно (свой пункт меню); «Сценарий» убран из интерфейса (ядро рецептов осталось).
+ */
+export type BatchMode = 'led' | 'lamps' | 'charts' | 'scenario';
+const MODES: BatchMode[] = ['led', 'lamps'];
 
 export interface BatchInputFile {
   name: string;
@@ -130,7 +134,12 @@ export function BatchPanel({ open, preset, onClose, incoming, openFiles, folder,
   });
   const [recipeName, setRecipeName] = useState(() => load('batch-recipe-name', ''));
   const [recipes, setRecipes] = useState<Recipe[]>(loadRecipes);
-  const [mode, setMode] = useState<BatchMode>(() => load<BatchMode>('batch-mode', 'table'));
+  const [mode, setMode] = useState<BatchMode>(() => {
+    const m = load<string>('batch-mode', 'led');
+    return m === 'lamps' ? 'lamps' : 'led';
+  });
+  /** Последний режим таблицы — окно «Пакетная обработка» открывается в нём. */
+  const [tableMode, setTableMode] = useState<'led' | 'lamps'>(mode === 'lamps' ? 'lamps' : 'led');
   const [progress, setProgress] = useState<BatchProgress | null>(null);
   const [result, setResult] = useState<BatchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -143,7 +152,12 @@ export function BatchPanel({ open, preset, onClose, incoming, openFiles, folder,
   useEffect(() => save('batch-steps', steps), [steps]);
   useEffect(() => save('batch-recipe-name', recipeName), [recipeName]);
   useEffect(() => save('batch-recipes', recipes), [recipes]);
-  useEffect(() => save('batch-mode', mode), [mode]);
+  useEffect(() => {
+    if (mode === 'led' || mode === 'lamps') {
+      save('batch-mode', mode);
+      setTableMode(mode);
+    }
+  }, [mode]);
 
   const set = (patch: Partial<Options>) => setOpts((o) => ({ ...o, ...patch }));
 
@@ -165,7 +179,7 @@ export function BatchPanel({ open, preset, onClose, incoming, openFiles, folder,
   useEffect(() => {
     if (!preset.nonce) return;
     const k = preset.kind;
-    if (k !== 'all') setMode(k === 'variants' ? 'table' : k === 'charts' ? 'charts' : 'scenario');
+    setMode(k === 'charts' ? 'charts' : tableMode);
     if (k === 'convert') set({ files: 'other' });
     if (k === 'summary') set({ xlsx: true });
     const target = { convert: 'output', variants: 'files', charts: 'charts', summary: 'summary', all: 'files' }[k];
@@ -242,17 +256,27 @@ export function BatchPanel({ open, preset, onClose, incoming, openFiles, folder,
 
   return (
     <div className="modal-backdrop batch-backdrop" hidden={!open} onClick={onClose}>
-      <div className="modal batch" role="dialog" aria-label={t('batch.title')} onClick={(e) => e.stopPropagation()}>
+      <div className={`modal batch${mode === 'charts' ? ' bcharts' : ''}`} role="dialog" aria-label={t(mode === 'charts' ? 'batch.mode_charts' : 'batch.title')} onClick={(e) => e.stopPropagation()}>
         <header>
-          <div className="seg bmodes" role="tablist" aria-label={t('batch.title')}>
-            {MODES.map((m) => (
-              <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? 'on' : ''} disabled={running} onClick={() => setMode(m)}>{t(`batch.mode_${m}`)}</button>
-            ))}
-          </div>
+          {mode === 'charts' ? (
+            <h2>{t('batch.mode_charts')}</h2>
+          ) : (
+            <div className="seg bmodes" role="tablist" aria-label={t('batch.title')}>
+              {MODES.map((m) => (
+                <button key={m} role="tab" aria-selected={mode === m} className={mode === m ? 'on' : ''} disabled={running} onClick={() => setMode(m)}>{t(`batch.mode_${m}`)}</button>
+              ))}
+            </div>
+          )}
           <button className="link" onClick={onClose} aria-label={t('style.close')}>×</button>
         </header>
 
-        {mode === 'table' ? <TableBatch openFiles={openFiles} folder={folder} /> : (<>
+        {/* обе таблицы живут, пока окно открыто: переключение режима их не сбрасывает */}
+        {(['led', 'lamps'] as const).map((k) => (
+          <div key={k} style={{ display: mode === k ? 'contents' : 'none' }}>
+            <TableBatch kind={k} active={open && mode === k} openFiles={openFiles} folder={folder} />
+          </div>
+        ))}
+        {mode === 'charts' && (<>
         <div className="modal-body batch-body">
           {/* 1. Файлы */}
           <section className="bsec" ref={(el) => { sections.current.files = el; }}>
@@ -306,22 +330,10 @@ export function BatchPanel({ open, preset, onClose, incoming, openFiles, folder,
             )}
           </section>
 
-          {/* 2. Сценарий */}
-          {mode === 'scenario' && (
-            <section className="bsec" ref={(el) => { sections.current.recipe = el; }}>
-              <h3>
-                <span className="bnum">2</span>
-                {t('batch.recipe')}
-                {steps.length > 0 && <span className="muted small">{t('batch.stepsCount', { n: steps.length })}</span>}
-              </h3>
-              <RecipeEditor steps={steps} onSteps={setSteps} name={recipeName} onName={setRecipeName} saved={recipes} onSaved={setRecipes} history={history} />
-            </section>
-          )}
-
           {/* 3. Что выгрузить */}
           <section className="bsec" ref={(el) => { sections.current.output = el; }}>
-            <h3><span className="bnum">{mode === 'scenario' ? 3 : 2}</span>{t(mode === 'charts' ? 'batch.charts' : 'batch.output')}</h3>
-            {mode === 'scenario' && (<>
+            <h3><span className="bnum">2</span>{t('batch.charts')}</h3>
+            {false && (<>
             <div className="form-grid wide">
               <label>{t('batch.photometryFiles')}</label>
               <Select value={opts.files} onChange={(e) => set({ files: e.target.value as FilesMode })}>
@@ -338,7 +350,7 @@ export function BatchPanel({ open, preset, onClose, incoming, openFiles, folder,
             <p className="muted small">{t('batch.namingNote')}</p>
             </>)}
 
-            {mode === 'charts' && (
+            {(
             <div className="bsub" ref={(el) => { sections.current.charts = el; }}>
               {(
                 <>
@@ -377,16 +389,6 @@ export function BatchPanel({ open, preset, onClose, incoming, openFiles, folder,
             </div>
             )}
 
-            {mode === 'scenario' && (
-            <div className="bsub" ref={(el) => { sections.current.summary = el; }}>
-              <label className="check strong">{t('batch.summary')}</label>
-              <div className="row">
-                <label className="check"><input type="checkbox" checked={opts.xlsx} onChange={(e) => set({ xlsx: e.target.checked })} />XLSX</label>
-                <label className="check"><input type="checkbox" checked={opts.csv} onChange={(e) => set({ csv: e.target.checked })} />CSV</label>
-              </div>
-              <p className="muted small">{t('batch.summaryNote')}</p>
-            </div>
-            )}
           </section>
         </div>
 

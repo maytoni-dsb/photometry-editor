@@ -607,6 +607,7 @@ export default function App() {
         { label: t('menu.normalize1000'), disabled: !active, onClick: () => quickOp({ op: 'normalize', mode: 'cdklm' }) },
         'sep',
         { label: t('menu.batchOpen'), shortcut: `${mod}B`, onClick: () => openBatch('all') },
+        { label: t('menu.chartsExport'), onClick: () => openBatch('charts') },
       ],
     },
     {

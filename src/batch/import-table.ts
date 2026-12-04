@@ -62,6 +62,9 @@ export const IMPORT_COLUMNS = [
   'LightOutputRatio',
   // v0.42: поток лампы, с которой мерили (протокол лаборатории) — для КПД измерения
   'MeasuredLampFlux',
+  // v0.43: ламповый режим, этап 1 — поток светильника (из файла измерения) и поток ламп измерения
+  'LuminaireFlux',
+  'LampFlux',
   // v0.35: направление максимума силы света (0 — C0, 90 — C90), поворот кратно 90° до симметрирования
   'MaxDirection',
 ] as const;
@@ -156,7 +159,17 @@ export function cell(t: ImportTable, row: number, c: ImportColumn): string {
 }
 
 const num = (s: string) => (s.trim() === '' ? NaN : Number(s.trim().replace(',', '.')));
-const list = (s: string) => s.split(/[;,]/).map((x) => x.trim()).filter((x) => x !== '');
+/**
+ * Значения через разделитель (v0.43): «;», «,», перевод строки; у числовых колонок — ещё и пробел
+ * («3000 4000 6000»). Тип лампы может содержать пробелы («LED / 3132») — делится только «;», «,», строкой.
+ */
+const list = (s: string, numeric = false) =>
+  s
+    .split(numeric ? /[;,\s]+/ : /[;,\r\n]+/)
+    .map((x) => x.trim())
+    .filter((x) => x !== '');
+/** Колонки комплектов, где значения — числа (делятся и пробелом). */
+const NUMERIC_LIST = new Set<string>(['NumberOfLamps', 'LuminousFlux', 'CCT', 'CRI', 'Power']);
 
 const SYM: Record<number, Exclude<Symmetry, 'bilateral' | 'none'> | null> = { 0: null, 1: 'axial', 2: 'c0c180', 3: 'c90c270', 4: 'quadrant' };
 
@@ -178,8 +191,8 @@ export function indexSources(names: string[]): SourceIndex {
 }
 
 /** Значения по комплектам: список из n значений или одно — на все; иначе null (ошибка). */
-function perSet(s: string, n: number): string[] | null {
-  const v = list(s);
+function perSet(s: string, n: number, numeric = false): string[] | null {
+  const v = list(s, numeric);
   if (v.length === 0) return Array(n).fill('');
   if (v.length === 1) return Array(n).fill(v[0]);
   return v.length === n ? v : null;
@@ -325,7 +338,8 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
     }
   }
 
-  // комплекты
+  // комплекты: несколько значений ЦТ (и потока и т. д.) через разделитель — по файлу на каждое (v0.43:
+  // число вариантов — наибольшая длина списка; NumberOfLampSets > 1 — как раньше)
   const setsS = g('NumberOfLampSets');
   let n = 1;
   if (setsS !== '') {
@@ -335,18 +349,20 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
       n = 1;
     }
   }
-  const fluxes = perSet(g('LuminousFlux'), n);
-  if (!fluxes) err('listLength', 'LuminousFlux', { n, got: list(g('LuminousFlux')).length });
+  n = Math.max(n, ...LIST_COLUMNS.map((c) => list(g(c), NUMERIC_LIST.has(c)).length));
+  const lst = (c: ImportColumn) => perSet(g(c), n, NUMERIC_LIST.has(c));
+  const fluxes = lst('LuminousFlux');
+  if (!fluxes) err('listLength', 'LuminousFlux', { n, got: list(g('LuminousFlux'), true).length });
   else if (fluxes.some((f) => !(num(f) > 0)) && !measureErr) err('badFlux', 'LuminousFlux', { v: g('LuminousFlux') || '—' });
-  const ccts = perSet(g('CCT'), n);
+  const ccts = lst('CCT');
   for (const c of ['NumberOfLamps', 'LampType', 'CRI', 'Power'] as const) {
-    if (!perSet(g(c), n)) err('listLength', c, { n, got: list(g(c)).length });
+    if (!lst(c)) err('listLength', c, { n, got: list(g(c), NUMERIC_LIST.has(c)).length });
   }
   for (const c of ['NumberOfLamps', 'Power'] as const) {
-    const v = perSet(g(c), n);
+    const v = lst(c);
     if (v && v.some((x) => x !== '' && !Number.isFinite(num(x)))) err('badNumber', c, { v: g(c) });
   }
-  if (!ccts) err('listLength', 'CCT', { n, got: list(g('CCT')).length });
+  if (!ccts) err('listLength', 'CCT', { n, got: list(g('CCT'), true).length });
   else if (n > 1) {
     if (ccts.some((c) => !c)) err('cctNeeded', 'CCT');
     else if (new Set(ccts.map((c) => cctLabel(c).toLowerCase())).size < n) err('cctRepeat', 'CCT');
@@ -438,11 +454,12 @@ export function maxRotation(p: Photometry, md: string): number {
  * Файл для комплекта set строки: симметрия → нормировка (поток светильника = поток из таблицы,
  * т. е. 1000 лм в кд/клм × Φ) → поля из таблицы.
  */
-export function applyRow(p0: Photometry, t: ImportTable, row: number, set: number): { photometry: Photometry; issues: Issue[]; ityp?: number } {
-  const plan = planRow(t, row, new Map([[cell(t, row, 'LuminaireNumber').toLowerCase(), { ldt: 'x.ldt' }]]));
+export function applyRow(p0: Photometry, t: ImportTable, row: number, set: number, plan0?: RowPlan): { photometry: Photometry; issues: Issue[]; ityp?: number } {
+  // v0.43: готовый план строки (из planTable) — без повторной проверки всей таблицы на каждой строке
+  const plan = plan0 ?? planRow(t, row, new Map([[cell(t, row, 'LuminaireNumber').toLowerCase(), { ldt: 'x.ldt' }]]));
   const g = (c: ImportColumn) => cell(t, row, c);
   const n = plan.outputs.length || 1;
-  const pick = (c: ImportColumn) => (perSet(g(c), n) ?? [])[set] ?? '';
+  const pick = (c: ImportColumn) => (perSet(g(c), n, NUMERIC_LIST.has(c)) ?? [])[set] ?? '';
   const issues: Issue[] = [];
   let p = p0;
   // поворот кратно 90°: плоскость максимума силы света → C0 или C90 (до симметрирования); корпус — вместе со светом
@@ -489,11 +506,14 @@ export function applyRow(p0: Photometry, t: ImportTable, row: number, set: numbe
     cri: pick('CRI') || q.lamps[0]?.cri || '',
     watts,
   };
+  const lor = num(g('LightOutputRatio'));
   if (plan.kind === 'lamp') {
     // лампа: относительная фотометрия, поток лампы = поток светильника / КПД
-    const lor = num(g('LightOutputRatio'));
     lamp.count = 1;
     lamp.flux = lor > 0 ? flux / lor : flux;
+  } else if (lor > 0 && count > 0) {
+    // v0.43: ламповый светильник (таблица второго этапа): поток всех ламп = поток светильника / КПД
+    lamp.flux = flux / lor;
   }
   q.lamps = [lamp];
   q.absolute = plan.kind !== 'lamp' && count < 0;

@@ -1,4 +1,8 @@
 /**
+ * v0.43 — два режима (`kind`): «Светодиодные» — таблица ImportData, строго файл на строку; «Ламповые» — этап 1
+ * (светильники и измерения, правится) и этап 2 (лампы каталога — считается из этапа 1, только просмотр и запуск).
+ * Логика режимов — src/batch/modes.ts.
+ *
  * Пакетная обработка «По таблице» (с v0.32): таблица строится сама по файлам — открытым или всем файлам
  * подключённой папки (пара IES + LDT одного артикула — одна строка, берётся LDT); правка в окне, сохранение
  * в .xlsx / .csv, загрузка своей таблицы по шаблону ImportData (строки — по артикулу, непустые ячейки заменяют
@@ -70,6 +74,23 @@ import {
   syncGroups,
   type CatalogLamp,
 } from '../../batch/table-groups';
+import {
+  LAMP_COMMON,
+  LAMP_OWN,
+  LED_COLUMNS,
+  ensureColumns,
+  kindOfColumns,
+  lampHeads,
+  lampStage2,
+  lampTableForSave,
+  lampTableFromSources,
+  ledTableFromSources,
+  linkLampTable,
+  planLamp,
+  plainTableForSave,
+  syncLamp,
+  type BatchKind,
+} from '../../batch/modes';
 import { readXlsx, writeXlsx } from '../../batch/xlsx-read';
 import { canWriteFolders, ensureWrite, pickOutputDir, writeInto } from '../project-folder';
 import { safeFileName, saveFile, saveFileTypes } from '../save-file';
@@ -234,18 +255,26 @@ function openSource(f: OpenFile): SourceFile {
 }
 
 interface Props {
+  /** Режим: светодиодные или ламповые светильники (v0.43). */
+  kind: BatchKind;
+  /** Таблица на экране: только она слушает клавиатуру и буфер обмена. */
+  active: boolean;
   openFiles: OpenFile[];
   /** Подключённая папка: все её файлы IES / LDT. */
   folder: { name: string; count: number; files: () => Promise<BatchInputFile[]> } | null;
 }
 
-export function TableBatch({ openFiles, folder }: Props) {
+const L_COMMON = new Set(LAMP_COMMON.map(lc));
+const L_OWN = new Set(LAMP_OWN.map(lc));
+
+export function TableBatch({ kind, active, openFiles, folder }: Props) {
   const { t } = useTranslation();
   const [mode, setMode] = useState<SrcMode>(folder ? 'folder' : 'open');
   /** Файлы папки, разобранные один раз (ключ — имя папки и число файлов). */
   const [folderGroups, setFolderGroups] = useState<{ sig: string; groups: Map<string, SourceGroup>; errors: number } | null>(null);
   const [reading, setReading] = useState<{ done: number; total: number } | null>(null);
-  const [table, setTable] = useState<ImportTable | null>(null);
+  /** Таблица, которую правят: светодиодная или этап 1 ламповых. Показывается `table` — она или этап 2. */
+  const [table1, setTable] = useState<ImportTable | null>(null);
   const [tableName, setTableName] = useState('ImportData');
   const [past, setPast] = useState<ImportTable[]>([]);
   const [future, setFuture] = useState<ImportTable[]>([]);
@@ -310,7 +339,7 @@ export function TableBatch({ openFiles, folder }: Props) {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [table != null]);
+  }, [table1 != null]);
 
   // ——— источники: открытые файлы (текущее состояние) или все файлы папки (читаются один раз)
   const openGroups = useMemo(() => groupSources(openFiles.map(openSource)), [openFiles]);
@@ -347,22 +376,37 @@ export function TableBatch({ openFiles, folder }: Props) {
   const measures = useMemo(() => (groups ? measuresOf(groups) : new Map()), [groups]);
   const lorOf = useMemo(() => (groups ? lorOfGroups(groups) : () => null), [groups]);
   const fluxOf = useMemo(() => (groups ? fluxOfGroups(groups) : () => null), [groups]);
+  void measures;
+  void lorOf;
+  void fluxOf;
 
-  /**
-   * После любой правки: общие поля из первой строки группы, КПД измерений (поток файла ÷ поток лампы измерения),
-   * строки ламп — из каталога и КПД своего измерения, номера строк.
-   */
-  const finish = useCallback(
-    (t0: ImportTable, cat = catalog?.lamps ?? null): ImportTable => renumber(refreshLamps(refreshMeasures(syncGroups(t0), lorOf, fluxOf), cat, measures)),
-    [catalog, measures, lorOf, fluxOf],
+  // ——— проверка строк; ламповые: этап 2 — из этапа 1 и каталога (считается сам)
+  const srcIndex = useMemo(() => (groups ? groupIndex(groups) : new Map()), [groups]);
+  const plans1 = useMemo(
+    () => (!table1 ? [] : kind === 'led' ? planTable(table1, srcIndex, null, (k) => groupPhotometry(groups?.get(k))?.photometry) : planLamp(table1, groups)),
+    [table1, srcIndex, groups, kind],
   );
+  const s2 = useMemo(() => (kind === 'lamps' && table1 && catalog ? lampStage2(table1, plans1, catalog.lamps) : null), [kind, table1, plans1, catalog]);
+  const plans2 = useMemo(() => (s2 ? planTable(s2.table, srcIndex) : []), [s2, srcIndex]);
+  const stage2 = kind === 'lamps' && stage === 'lamps';
+  /** Показываемая таблица: правимая или этап 2 (только просмотр). */
+  const table: ImportTable | null = stage2 ? (s2?.table ?? null) : table1;
+  const plans: RowPlan[] = stage2 ? plans2 : plans1;
+  /** Что пишет запуск: светодиодная таблица или этап 2. */
+  const runT = kind === 'lamps' ? (s2?.table ?? null) : table1;
+  const runPlans = kind === 'lamps' ? plans2 : plans1;
+  const heads = useMemo(() => (!table ? [] : stage2 ? groupHeads(table) : kind === 'lamps' ? lampHeads(table) : table.rows.map((_, r) => r)), [table, stage2, kind]);
+
+  /** После любой правки: светодиодные — номера строк; ламповые — поля светильника в измерения, КПД, номера. */
+  const finish = useCallback((t0: ImportTable): ImportTable => (kind === 'led' ? renumber(t0) : syncLamp(t0)), [kind]);
 
   /** Построить таблицу заново по файлам (правки таблицы пропадают). */
   const rebuild = () => {
     if (!groups) return;
-    if (table) setPast((p) => [...p.slice(-99), table]);
+    if (table1) setPast((p) => [...p.slice(-99), table1]);
     setFuture([]);
-    setTable(tableFromSources(groups, catalog?.lamps));
+    setTable(kind === 'led' ? ledTableFromSources(groups) : lampTableFromSources(groups));
+    setStage('prep');
     setBuiltFrom(groupsSig);
     setDirty(false);
     setRange(null);
@@ -372,7 +416,9 @@ export function TableBatch({ openFiles, folder }: Props) {
   };
   // новый набор файлов — таблица строится сама, если её ещё не правили
   useEffect(() => {
-    if (groups && groupsSig !== builtFrom && (!dirty || !table)) rebuild();
+    if (groups && groupsSig !== builtFrom && (!dirty || !table1)) rebuild();
+    // своя таблица ламповых уже загружена — измерения связываются с файлами заново
+    else if (groups && kind === 'lamps' && table1 && dirty) setTable(linkLampTable(table1, groups));
   }, [groupsSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const otherOutput = async () => {
@@ -394,13 +440,17 @@ export function TableBatch({ openFiles, folder }: Props) {
         cells = sh.rows;
       }
       const loaded = tableFromCells(cells);
-      const base = table ?? { columns: loaded.columns, rows: [], files: [] };
-      const m = mergeTable(base, loaded);
-      commit(m.table);
+      // таблица другого режима — подсказка, где её открыть
+      const k = kindOfColumns(loaded.columns);
+      if (k !== kind) throw new Error(t(k === 'lamps' ? 'tbl.isLampTable' : 'tbl.isLedTable'));
+      // своя таблица заменяет построенную по файлам; файл строки — строго по артикулу (ламповые — по углу)
+      const next = kind === 'led' ? { ...ensureColumns(loaded, LED_COLUMNS), files: loaded.rows.map(() => '') } : linkLampTable(loaded, groups);
+      commit(next);
       setOpen(new Set());
       setSortBy(null);
+      setStage('prep');
       setTableName(f.name.replace(/\.(xlsx|csv)$/i, ''));
-      setNote(t('tbl.loaded', { name: f.name, matched: m.matched, added: m.added }));
+      setNote(t('tbl.loadedRows', { name: f.name, n: next.rows.length }));
     } catch (e) {
       setErr(t('tbl.readError', { name: f.name, msg: (e as Error).message }));
     }
@@ -414,41 +464,31 @@ export function TableBatch({ openFiles, folder }: Props) {
       if (!lamps.length) throw new Error(t('tbl.cat.noColumns'));
       setCatalog({ name: f.name, lamps });
       setNote(t('tbl.cat.loaded', { name: f.name, n: lamps.length }));
-      if (table) {
-        const next = finish(table, lamps);
-        if (next !== table) commit(next, lamps);
-      }
     } catch (e) {
       setErr(t('tbl.readError', { name: f.name, msg: (e as Error).message }));
     }
   };
-  const substitute = () => {
-    if (!table || !catalog) return;
-    const r = substituteLamps(finish(table), catalog.lamps, measures);
-    commit(r.table);
-    setStage('lamps');
-    setNote(t('tbl.cat.added', { n: r.added }) + (r.skipped ? ` · ${t('tbl.cat.skipped', { n: r.skipped })}` : ''));
-  };
-
   // ——— правка с отменой
-  const commit = (next: ImportTable, cat?: CatalogLamp[]) => {
-    const fin = finish(next, cat ?? catalog?.lamps ?? null);
-    if (table) setPast((p) => [...p.slice(-99), table]);
+  const commit = (next: ImportTable) => {
+    // этап 2 не правится
+    if (stage2) return;
+    const fin = finish(next);
+    if (table1) setPast((p) => [...p.slice(-99), table1]);
     setFuture([]);
     setTable(fin);
     setDirty(true);
     setResult(null);
   };
   const undo = () => {
-    if (!past.length || !table) return;
-    setFuture((f) => [table, ...f]);
+    if (!past.length || !table1 || stage2) return;
+    setFuture((f) => [table1, ...f]);
     setTable(past[past.length - 1]);
     setPast((p) => p.slice(0, -1));
     setDirty(true);
   };
   const redo = () => {
-    if (!future.length || !table) return;
-    setPast((p) => [...p, table]);
+    if (!future.length || !table1 || stage2) return;
+    setPast((p) => [...p, table1]);
     setTable(future[0]);
     setFuture((f) => f.slice(1));
     setDirty(true);
@@ -459,18 +499,19 @@ export function TableBatch({ openFiles, folder }: Props) {
     if (!table) return;
     try {
       const r = await saveFileTypes(
-        safeFileName(tableName || 'ImportData'),
+        safeFileName(stage2 ? `${tableName || 'ImportData'} — ${t('tbl.stage.lampsFile')}` : tableName || 'ImportData'),
         [
           { ext: 'xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', description: 'Excel' },
           { ext: 'csv', mime: 'text/csv', description: 'CSV' },
         ],
         (ext) => {
-          if (ext === 'csv') return tableToCsv(table);
-          const s = tableForSave(table);
-          return writeXlsx(s.cells, { sheetName: 'ImportData', formulas: s.formulas, grey: s.grey });
+          // ламповые, этап 1 — с формулами (поля светильника и КПД); светодиодные и этап 2 — значения
+          const sv = kind === 'lamps' && !stage2 ? lampTableForSave(table) : { cells: plainTableForSave(table, ['LightOutputRatio'].filter(() => stage2)), formulas: new Map<string, string>(), grey: new Set<string>() };
+          if (ext === 'csv') return tableToCsv({ columns: sv.cells[0], rows: sv.cells.slice(1) });
+          return writeXlsx(sv.cells, { sheetName: 'ImportData', formulas: sv.formulas, grey: sv.grey });
         },
       );
-      if (r) {
+      if (r && !stage2) {
         setDirty(false);
         if (typeof r === 'object') setTableName(r.name.replace(/\.(xlsx|csv)$/i, ''));
       }
@@ -482,7 +523,7 @@ export function TableBatch({ openFiles, folder }: Props) {
   // горячие клавиши отмены — когда фокус не в поле ввода
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!table || edit) return;
+      if (!active || !table || edit) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (!(e.ctrlKey || e.metaKey)) return;
@@ -499,23 +540,19 @@ export function TableBatch({ openFiles, folder }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  // ——— проверка строк
-  const srcIndex = useMemo(() => (groups ? groupIndex(groups) : new Map()), [groups]);
-  const plans = useMemo(
-    () => (table ? planTable(table, srcIndex, catalog?.lamps, (k) => groupPhotometry(groups?.get(k))?.photometry) : []),
-    [table, srcIndex, catalog, groups],
-  );
-  const heads = useMemo(() => (table ? groupHeads(table) : []), [table]);
-  const counts = useMemo(() => {
+  const countOf = (ps: RowPlan[]) => {
     const c = { all: 0, ok: 0, warning: 0, error: 0, base: 0, outputs: 0 };
-    for (const p of plans) {
+    for (const p of ps) {
       if (p.status === 'empty') continue;
       c.all++;
       c[p.status]++;
       if (p.status !== 'error') c.outputs += p.outputs.length;
     }
     return c;
-  }, [plans]);
+  };
+  /** Счётчики показываемой таблицы (⚠ / ✕ на панели) и того, что пишет запуск (подвал). */
+  const counts = useMemo(() => countOf(plans), [plans]);
+  const runCounts = useMemo(() => countOf(runPlans), [runPlans]);
   const nFmt = (fmt.ies ? 1 : 0) + (fmt.ldt ? 1 : 0);
 
   const msgText = (m: RowMessage) => t(`tbl.msg.${m.code}`, { ...m.params, col: m.col ?? m.params?.col ?? '' });
@@ -525,51 +562,39 @@ export function TableBatch({ openFiles, folder }: Props) {
   const allCols: Col[] = useMemo(() => {
     if (!table) return [];
     const hint = (name: string) => `${name} — ${t(`tbl.colHint.${name}`, { defaultValue: '' })}`.replace(/ — $/, '');
+    // v0.43: файл и артикул слева (закреплены), дальше — колонки в порядке таблицы
     const virt: Col[] = [
       { id: 'file', kind: 'file', ci: -1, name: '', label: 'SourceFile', title: hint('SourceFile') },
-      { id: 'base', kind: 'base', ci: artCol, name: '', label: 'BaseNumber', title: hint('BaseNumber') },
-      { id: 'parts', kind: 'parts', ci: artCol, name: '', label: 'Accessories', title: hint('Accessories') },
-      { id: 'mode', kind: 'mode', ci: artCol, name: '', label: 'Mode', title: hint('Mode') },
+      { id: 'base', kind: 'base', ci: artCol, name: 'luminairenumber', label: 'LuminaireNumber', title: hint('LuminaireNumber') },
     ];
-    const idx = table.columns.map((c, i) => ({ c, i })).filter(({ c }) => !HIDDEN.has(lc(c)));
-    const rank = (c: string) => {
-      const k = SHOW_ORDER.indexOf(lc(c));
-      return k < 0 ? 1000 : k;
-    };
-    idx.sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i);
+    // этап 2: КПД — служебная колонка (для файла), не показывается
+    const idx = table.columns.map((c, i) => ({ c, i })).filter(({ c }) => !HIDDEN.has(lc(c)) && !(stage2 && lc(c) === 'lightoutputratio'));
     const data: Col[] = idx.map(({ c, i }) => {
       const known = IMPORT_COLUMNS.find((x) => lc(x) === lc(c));
       return { id: `c:${lc(c)}`, kind: 'data', ci: i, name: lc(c), label: known ?? c, title: known ? hint(known) : c };
     });
     return [...virt, ...data];
-  }, [table?.columns.join('|'), artCol, t]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** Колонки на экране — по выбранному набору. */
-  const cols = useMemo(
-    () => (colSet === 'all' ? allCols : allCols.filter((c) => c.kind !== 'data' || COL_SETS[colSet].includes(c.name))),
-    [allCols, colSet],
-  );
+  }, [table?.columns.join('|'), artCol, t, stage2]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cols = allCols;
 
   const art = (r: number) => splitArticle(table?.rows[r]?.[artCol] ?? '');
   const val = (r: number, col: Col): string => {
     if (!table) return '';
     if (col.kind === 'file') return plans[r]?.source ?? '';
-    if (col.kind === 'base') return art(r).base;
-    if (col.kind === 'parts') return partsText(art(r).parts);
-    if (col.kind === 'mode') return art(r).mode;
     return table.rows[r]?.[col.ci] ?? '';
   };
 
   // ——— группы: свёрнуты по умолчанию; фильтры разворачивают группы с подходящими строками
-  const gkey = (r: number) => (table ? groupKey(table, r) : '') || `#${r}`;
-  /** Строка видна на этапе: подготовка — всё, кроме ламп; лампы — светильники под лампу и их лампы. */
-  const onStage = (p: RowPlan | undefined) => !!p && (stage === 'prep' ? p.kind !== 'lamp' : p.kind === 'lamp' || p.kind === 'lampHead');
+  // группы: ламповые, этап 1 — светильник и его измерения (развёрнуты по умолчанию); этап 2 — лампы светильника
+  // (свёрнуты); светодиодные — без групп. `open` — группы, переключённые относительно умолчания.
+  const gkey = (r: number) => `${stage2 ? 2 : 1}|${(table ? lc(table.rows[heads[r] ?? r]?.[artCol] ?? '') : '') || `#${r}`}`;
+  const openByDefault = kind === 'lamps' && !stage2;
+  const expanded = (r: number) => openByDefault !== open.has(gkey(r));
   const members = useMemo(() => {
     const m = new Map<number, number[]>();
-    heads.forEach((h, r) => {
-      if (r === h || onStage(plans[r])) m.set(h, [...(m.get(h) ?? []), r]);
-    });
+    heads.forEach((h, r) => m.set(h, [...(m.get(h) ?? []), r]));
     return m;
-  }, [heads, plans, stage]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [heads]);
   const activeFilters = Object.entries(colFilters).filter(([, f]) => f.trim());
   const filtering = filter !== 'all' || activeFilters.length > 0;
   const ctxRows = new Set<number>();
@@ -577,7 +602,7 @@ export function TableBatch({ openFiles, folder }: Props) {
   if (filtering) {
     const ok = new Set(
       plans
-        .filter((p) => onStage(p) && p.status !== 'empty' && (filter === 'all' || p.status === filter))
+        .filter((p) => p.status !== 'empty' && (filter === 'all' || p.status === filter))
         .filter((p) => activeFilters.every(([id, f]) => {
           const c = allCols.find((x) => x.id === id);
           return !c || matchFilter(val(p.row, c), f);
@@ -586,9 +611,9 @@ export function TableBatch({ openFiles, folder }: Props) {
     );
     for (const r of ok) if (!ok.has(heads[r])) ctxRows.add(heads[r]);
     visible = plans.filter((p) => ok.has(p.row) || ctxRows.has(p.row));
-  } else visible = plans.filter((p) => onStage(p) && (heads[p.row] === p.row || open.has(gkey(p.row))));
+  } else visible = plans.filter((p) => heads[p.row] === p.row || expanded(p.row));
   const multi = (r: number) => (members.get(r)?.length ?? 1) > 1;
-  const isCollapsed = (r: number) => !filtering && heads[r] === r && multi(r) && !open.has(gkey(r));
+  const isCollapsed = (r: number) => !filtering && heads[r] === r && multi(r) && !expanded(r);
   const RANK: Record<RowPlan['status'], number> = { empty: 0, base: 1, ok: 2, warning: 3, error: 4 };
   const worst = (r: number) => (members.get(r) ?? [r]).map((i) => plans[i]?.status ?? 'ok').reduce((a, b) => (RANK[b] > RANK[a] ? b : a));
   const summary = (r: number) => {
@@ -598,10 +623,13 @@ export function TableBatch({ openFiles, folder }: Props) {
       const st = plans[i]?.status;
       if (st === 'ok' || st === 'warning' || st === 'error') c[st]++;
     }
-    const nm = rs.filter((i) => plans[i]?.kind === 'measure').length;
-    const kind = nm ? 'measures' : plans[r]?.kind === 'lampHead' ? 'lamps' : rs.every((i) => !art(i).parts.length) ? 'modes' : 'configs';
+    if (stage2) {
+      const st0 = plans[r]?.status;
+      if (st0 === 'ok' || st0 === 'warning' || st0 === 'error') c[st0]++;
+    }
+    const n = stage2 ? rs.length + 1 : rs.length;
     const st = c.ok + c.warning + c.error ? ` · ✓${c.ok}${c.warning ? ` ⚠${c.warning}` : ''}${c.error ? ` ✕${c.error}` : ''}` : '';
-    return `${t(`tbl.grp.${kind}`, { n: rs.length - nm, m: nm })}${st}`;
+    return `${t(stage2 ? 'tbl.grp.lampRows' : 'tbl.grp.measureRows', { n })}${st}`;
   };
   const toggleGroup = (r: number) => {
     const k = gkey(r);
@@ -614,14 +642,15 @@ export function TableBatch({ openFiles, folder }: Props) {
     setRange(null);
   };
   const expandAll = (yes: boolean) => {
-    setOpen(yes ? new Set(plans.filter((p) => heads[p.row] === p.row && multi(p.row)).map((p) => gkey(p.row))) : new Set());
+    setOpen(yes === openByDefault ? new Set() : new Set(plans.filter((p) => heads[p.row] === p.row && multi(p.row)).map((p) => gkey(p.row))));
     setRange(null);
   };
 
   // ——— сортировка по колонке: группы — по первой строке, строки внутри группы — по тому же полю; третий щелчок —
   // порядок по умолчанию. Порядок сохраняется в таблицу (с отменой).
   const sortColumn = (col: Col) => {
-    if (!table) return;
+    // v0.43: сортировка — только у светодиодной таблицы (у ламповых строки идут группами по светильнику)
+    if (!table || kind !== 'led') return;
     const next: { col: string; dir: 1 | -1 } | null = sortBy?.col !== col.id ? { col: col.id, dir: 1 } : sortBy.dir === 1 ? { col: col.id, dir: -1 } : null;
     setSortBy(next);
     setRange(null);
@@ -642,89 +671,38 @@ export function TableBatch({ openFiles, folder }: Props) {
 
   /** Можно ли править ячейку и как её показать. */
   const info = (r: number, col: Col): CellInfo => {
-    const pl = plans[r];
-    const kind = pl?.kind ?? 'led';
-    const head = heads[r] === r;
-    if (col.kind === 'file') return { edit: kind === 'led' && !!groups, cls: 'tfile' };
-    if (col.kind === 'base') return head ? { edit: true, cls: '' } : { edit: false, cls: 'tdim' };
-    // измерение «~ угол» (v0.41): артикул, комплектующие и световые поля — из файла, не правятся
-    if (kind === 'measure' && (col.kind === 'parts' || col.kind === 'mode')) return { edit: false, cls: 'tmeas' };
-    if (col.kind === 'parts' || col.kind === 'mode') return { edit: true, cls: '' };
-    const n = col.name;
-    if (COMMON.has(n) && !head) {
-      return table?.unlinked?.[r]?.includes(n) ? { edit: true, cls: 'tunl', unlinked: true } : { edit: false, cls: 'tinh', inherit: true };
-    }
-    // v0.42: у измерения правится только поток лампы из протокола; КПД считается
-    if (kind === 'measure') return n === 'measuredlampflux' ? { edit: true, cls: 'tin' } : n === 'lightoutputratio' ? { edit: false, cls: 'tcalc' } : { edit: false, cls: 'tmeas' };
-    if (n === 'measuredlampflux') return { edit: false, cls: 'tna' };
-    if (kind === 'lampHead' && LIGHT.has(n)) return { edit: false, cls: 'tna' };
-    if (kind === 'led' && (n === 'lampbeamangle' || n === 'lightoutputratio')) return { edit: false, cls: 'tna' };
-    // КПД лампы — из измерения своего угла, правится только у измерения
-    if (kind === 'lamp' && n === 'lightoutputratio') return { edit: false, cls: 'tcalc' };
-    if (kind === 'lamp' && catalog && art(r).parts.some((p) => findLamp(catalog.lamps, p))) {
-      if (FROM_CATALOG.has(n)) return { edit: false, cls: 'tcat' };
-      if (n === 'luminousflux') return { edit: false, cls: 'tcalc' };
+    if (stage2) return { edit: false, cls: col.kind === 'file' ? 'tfile' : 'tro' };
+    // файл строки — строго по артикулу (ламповые — по углу), не выбирается
+    if (col.kind === 'file') return { edit: false, cls: 'tfile' };
+    if (kind === 'lamps') {
+      const n = col.name;
+      if (heads[r] === r) return L_OWN.has(n) ? { edit: false, cls: 'tna' } : { edit: true, cls: '' };
+      // измерение: поля светильника — из его строки, КПД считается, поток ламп — из протокола
+      if (L_COMMON.has(n)) return { edit: false, cls: 'tinh', inherit: true };
+      if (n === 'lightoutputratio') return { edit: false, cls: 'tcalc' };
+      if (n === 'lampflux') return { edit: true, cls: 'tlab' };
     }
     return { edit: true, cls: '' };
   };
 
-  /** Записать значения в ячейки (запертые пропускаются); артикул первой строки группы — во всю группу. */
+  /** Записать значения в ячейки (запертые пропускаются). */
   const writeCells = (t0: ImportTable, list: Array<{ r: number; col: Col; v: string }>): ImportTable => {
     const rows = t0.rows.map((r) => [...r]);
-    const files = [...(t0.files ?? t0.rows.map(() => ''))];
-    const resort = new Set<string>();
     for (const { r, col, v } of list) {
-      if (!rows[r] || !info(r, col).edit) continue;
-      if (col.kind === 'file') files[r] = v;
-      else if (col.kind === 'data') {
-        rows[r][col.ci] = v;
-      } else {
-        const a = splitArticle(rows[r][artCol] ?? '');
-        if (col.kind === 'base') {
-          const old = lc(a.base.trim());
-          rows.forEach((row, i) => {
-            const b = splitArticle(row[artCol] ?? '');
-            if (i === r || (old && lc(b.base.trim()) === old && groupKey(t0, i) === old)) row[artCol] = joinArticle({ ...b, base: v });
-          });
-          continue;
-        }
-        if (col.kind === 'parts') a.parts = partsFromText(v);
-        else a.mode = v;
-        rows[r][artCol] = joinArticle(a);
-        resort.add(lc(a.base.trim()));
-      }
+      if (!rows[r] || col.ci < 0 || !info(r, col).edit) continue;
+      rows[r][col.ci] = v;
     }
-    let out: ImportTable = { ...t0, rows, files };
-    // строка с новой комплектацией или режимом встаёт на своё место в группе
-    for (const k of resort) if (k) out = sortOneGroup(out, k);
-    return out;
+    return { ...t0, rows };
   };
   const setCellText = (r: number, col: Col, text: string) => {
     if (!table || val(r, col) === text) return;
-    const next = writeCells(table, [{ r, col, v: text }]);
-    commit(next);
-    if (col.kind === 'parts' || col.kind === 'mode') {
-      // выделение — за строкой, если она переехала
-      const want = next.rows.findIndex((row, i) => row === next.rows[i] && row[artCol] === joinArticle({ ...art(r), [col.kind === 'parts' ? 'parts' : 'mode']: col.kind === 'parts' ? partsFromText(text) : text }));
-      if (want >= 0) {
-        const ci = cols.findIndex((c) => c.id === col.id);
-        setRange({ r0: want, c0: ci, r1: want, c1: ci });
-      }
-    }
+    commit(writeCells(table, [{ r, col, v: text }]));
   };
 
   /** Начать правку: запертая наследуемая ячейка — предложить отвязать. */
   const startEdit = (r: number, col: Col) => {
     if (!table || running) return;
     const inf = info(r, col);
-    if (inf.inherit) {
-      if (!window.confirm(t('tbl.unlinkAsk', { col: col.label }))) return;
-      const unlinked = table.rows.map((_, i) => [...(table.unlinked?.[i] ?? [])]);
-      unlinked[r] = [...new Set([...unlinked[r], col.name])];
-      commit({ ...table, unlinked });
-      setEdit({ r, col: col.id, text: val(r, col) });
-      return;
-    }
     if (!inf.edit) return;
     setEdit({ r, col: col.id, text: col.kind === 'file' ? (table.files?.[r] ?? '') : val(r, col) });
   };
@@ -735,35 +713,16 @@ export function TableBatch({ openFiles, folder }: Props) {
     setRange({ r0: r, c0: ci, r1: r, c1: ci });
     if (editIt) setEdit({ r, col: colId, text: '' });
   };
-  const addConfig = (r: number) => {
-    if (!table) return;
-    const h = heads[r];
-    const at = groupEnd(table, r) + 1;
-    const row = [...table.rows[h]];
-    row[artCol] = art(h).base;
-    if (plans[h]?.kind === 'lampHead' || plans[r]?.kind === 'lamp') for (const c of LIGHT_COLUMNS) { const i = colIdx(table, c); if (i >= 0) row[i] = ''; }
-    commit(insertRows(table, at, [row]));
-    setOpen((o) => new Set([...o, gkey(h)]));
-    focusAt(at, 'parts');
-  };
-  const addMode = (r: number) => {
-    if (!table) return;
-    const row = [...table.rows[r]];
-    row[artCol] = joinArticle({ ...art(r), mode: '' });
-    commit(insertRows(table, r + 1, [row]));
-    setOpen((o) => new Set([...o, gkey(heads[r])]));
-    focusAt(r + 1, 'mode');
-  };
+  /** Пустая строка после группы строки r (или в конце). */
   const addArticle = (r: number | null) => {
     if (!table) return;
-    const at = r == null ? table.rows.length : groupEnd(table, r) + 1;
+    let at = table.rows.length;
+    if (r != null) {
+      at = r + 1;
+      while (at < table.rows.length && heads[at] === heads[r]) at++;
+    }
     commit(insertRows(table, at, [table.columns.map(() => '')]));
     focusAt(at, 'base');
-  };
-  const relink = (r: number) => {
-    if (!table) return;
-    const unlinked = table.rows.map((_, i) => (i === r ? [] : [...(table.unlinked?.[i] ?? [])]));
-    commit({ ...table, unlinked });
   };
   const delRows = (only?: number) => {
     if (!table) return;
@@ -773,17 +732,13 @@ export function TableBatch({ openFiles, folder }: Props) {
     setRange(null);
   };
   const openRowMenu = (r: number, x: number, y: number) => {
-    if (!table || running) return;
-    const hasUnl = (table.unlinked?.[r]?.length ?? 0) > 0;
+    if (!table || running || stage2) return;
     setMenu({
       x,
       y,
       items: [
-        { label: t('tbl.menu.addConfig'), onClick: () => addConfig(r) },
-        { label: t('tbl.menu.addMode'), onClick: () => addMode(r), disabled: plans[r]?.kind === 'measure' },
         { label: t('tbl.menu.addArticle'), onClick: () => addArticle(r) },
-        ...(hasUnl ? [{ label: t('tbl.menu.relink'), onClick: () => relink(r), sep: true }] : []),
-        { label: t('tbl.menu.delete'), onClick: () => delRows(r), sep: !hasUnl },
+        { label: t('tbl.menu.delete'), onClick: () => delRows(r), sep: true },
       ],
     });
   };
@@ -805,14 +760,11 @@ export function TableBatch({ openFiles, folder }: Props) {
   const [openProb, setOpenProb] = useState<Set<string>>(new Set());
   const goTo = (r: number, msgCol?: string) => {
     const colId = !msgCol ? 'base' : msgCol === 'LuminaireNumber' ? 'base' : `c:${lc(msgCol)}`;
-    if (colId.startsWith('c:') && colSet !== 'all' && !COL_SETS[colSet].includes(colId.slice(2))) {
-      setColSet((['body', 'led', 'lamps'] as const).find((k) => COL_SETS[k].includes(colId.slice(2))) ?? 'all');
-    }
     if (filtering && !visible.some((p) => p.row === r)) {
       setFilter('all');
       setColFilters({});
     }
-    setOpen((o) => new Set([...o, gkey(heads[r])]));
+    if (!expanded(heads[r])) toggleGroup(heads[r]);
     setScrollTo({ r, col: colId });
   };
   useEffect(() => {
@@ -824,12 +776,8 @@ export function TableBatch({ openFiles, folder }: Props) {
     setScrollTo(null);
   }, [scrollTo, cols]); // eslint-disable-line react-hooks/exhaustive-deps
   const fixes = (code: string, rows: number[]): Array<{ label: string; run: () => void }> => {
-    if (!table) return [];
-    if (code === 'groupDiff')
-      return [
-        { label: t('tbl.prob.fixUnlink'), run: () => commit(unlinkDiverged(table, rows)) },
-        { label: t('tbl.prob.fixAccept'), run: () => commit(acceptDiverged(table, rows)) },
-      ];
+    void code;
+    void rows;
     return [];
   };
 
@@ -901,7 +849,7 @@ export function TableBatch({ openFiles, folder }: Props) {
   useEffect(() => {
     const outside = (e: Event) => {
       const tag = (e.target as HTMLElement)?.tagName;
-      return !edit && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT';
+      return active && !edit && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT';
     };
     const onPaste = (e: ClipboardEvent) => {
       if (!outside(e) || !range) return;
@@ -985,9 +933,11 @@ export function TableBatch({ openFiles, folder }: Props) {
   };
 
   // ——— запуск
+  /** Выделение относится к таблице запуска (светодиодная или этап 2 на экране). */
+  const selIsRun = kind === 'led' || stage2;
   const run = async (onlySel: boolean) => {
-    if (!table || !groups) return;
-    const targets = plans.filter((p) => (p.status === 'ok' || p.status === 'warning') && p.outputs.length && (!onlySel || sel.has(p.row)));
+    if (!runT || !groups) return;
+    const targets = runPlans.filter((p) => (p.status === 'ok' || p.status === 'warning') && p.outputs.length && (!onlySel || (selIsRun && sel.has(p.row))));
     if (!targets.length || !nFmt) return;
     setErr(null);
     setResult(null);
@@ -1011,11 +961,16 @@ export function TableBatch({ openFiles, folder }: Props) {
     const ctx = houseCtx();
     const total = targets.length;
     setProgress({ done: 0, total, current: '' });
+    // v0.43: ход работы — не чаще раза в 150 мс (перерисовка окна дороже записи строки: 2 451 строка ламп)
+    let shown = 0;
     for (let i = 0; i < targets.length; i++) {
       if (cancelRef.current) break;
       const pl = targets[i];
-      setProgress({ done: i, total, current: pl.article });
-      await tick();
+      if (performance.now() - shown > 150) {
+        shown = performance.now();
+        setProgress({ done: i, total, current: pl.article });
+        await tick();
+      }
       const src = groupPhotometry(live.get(pl.sourceKey ?? ''));
       if (!src) {
         errors.push({ file: pl.article, msg: t('tbl.msg.noSource') });
@@ -1023,7 +978,7 @@ export function TableBatch({ openFiles, folder }: Props) {
       }
       for (const o of pl.outputs) {
         try {
-          const { photometry: q, ityp } = applyRow(src.photometry, table, pl.row, o.set);
+          const { photometry: q, ityp } = applyRow(src.photometry, runT, pl.row, o.set, pl);
           const name = safeFileName(o.base);
           const put = async (sub: 'IES' | 'LDT', file: string, text: string) => {
             if (zip) zip.file(`${sub}/${file}`, text);
@@ -1047,7 +1002,7 @@ export function TableBatch({ openFiles, folder }: Props) {
 
   const running = progress != null;
   const pct = progress ? Math.round((progress.done / Math.max(1, progress.total)) * 100) : 0;
-  const selReady = plans.filter((p) => sel.has(p.row) && (p.status === 'ok' || p.status === 'warning')).length;
+  const selReady = selIsRun ? runPlans.filter((p) => sel.has(p.row) && (p.status === 'ok' || p.status === 'warning')).length : 0;
 
   /** Файлы для ячейки «Файл»: ещё не взятые в таблицу (кроме измерений ламп) и текущий файл строки. */
   const freeFiles = (r: number) => {
@@ -1093,19 +1048,6 @@ export function TableBatch({ openFiles, folder }: Props) {
         </>
       );
     }
-    if (col.kind === 'base' && art(r).measure) {
-      return (
-        <>
-          {art(r).base}
-          <span className="tmeasure"> ~ {art(r).measure}°</span>
-        </>
-      );
-    }
-    if (col.kind === 'parts') return art(r).parts.map((p, i) => <span key={i} className="tpart">{p}</span>);
-    if (col.kind === 'mode') {
-      const m = art(r).mode;
-      return m ? <span className="tmode">{m}</span> : null;
-    }
     const v = val(r, col);
     if (ENUMS[col.name] && v !== '' && ENUMS[col.name].includes(String(Number(v)))) {
       return (
@@ -1147,11 +1089,11 @@ export function TableBatch({ openFiles, folder }: Props) {
           </span>
           {reading && <span className="small muted">{t('tbl.reading', { done: reading.done, total: reading.total })}</span>}
           <span className="tsep" />
-          <button className="ib" title={t('tbl.addRow')} aria-label={t('tbl.addRow')} disabled={!table || running} onClick={() => addArticle(focus)}><Ico d={ICONS.addRow} /></button>
-          <button className="ib" title={t('tbl.delRows')} aria-label={t('tbl.delRows')} disabled={!table || running || (!sel.size && focus == null)} onClick={() => delRows()}><Ico d={ICONS.delRow} /></button>
-          <button className="ib" title={t('tbl.undo')} aria-label={t('tbl.undo')} disabled={!past.length || running} onClick={undo}><Ico d={ICONS.undo} /></button>
-          <button className="ib" title={t('tbl.redo')} aria-label={t('tbl.redo')} disabled={!future.length || running} onClick={redo}><Ico d={ICONS.redo} /></button>
-          <button className="ib" title={t('tbl.paste')} aria-label={t('tbl.paste')} disabled={!table || !range || running} onClick={() => void pasteButton()}><Ico d={ICONS.paste} /></button>
+          <button className="ib" title={t('tbl.addRow')} aria-label={t('tbl.addRow')} disabled={!table || running || stage2} onClick={() => addArticle(focus)}><Ico d={ICONS.addRow} /></button>
+          <button className="ib" title={t('tbl.delRows')} aria-label={t('tbl.delRows')} disabled={!table || running || stage2 || (!sel.size && focus == null)} onClick={() => delRows()}><Ico d={ICONS.delRow} /></button>
+          <button className="ib" title={t('tbl.undo')} aria-label={t('tbl.undo')} disabled={!past.length || running || stage2} onClick={undo}><Ico d={ICONS.undo} /></button>
+          <button className="ib" title={t('tbl.redo')} aria-label={t('tbl.redo')} disabled={!future.length || running || stage2} onClick={redo}><Ico d={ICONS.redo} /></button>
+          <button className="ib" title={t('tbl.paste')} aria-label={t('tbl.paste')} disabled={!table || !range || running || stage2} onClick={() => void pasteButton()}><Ico d={ICONS.paste} /></button>
           <span className="tsep" />
           <button className="ib" title={t('tbl.rebuild')} aria-label={t('tbl.rebuild')} disabled={!groups || running} onClick={rebuild}><Ico d={ICONS.refresh} /></button>
           <button className="ib" title={t('tbl.loadTable')} aria-label={t('tbl.loadTable')} disabled={running} onClick={() => loadInput.current?.click()}><Ico d={ICONS.load} /></button>
@@ -1159,6 +1101,7 @@ export function TableBatch({ openFiles, folder }: Props) {
             <Ico d={ICONS.save} />
             {dirty && <span className="tdot" />}
           </button>
+          {kind === 'lamps' && (<>
           <span className="tsep" />
           <button
             className="ib"
@@ -1171,22 +1114,34 @@ export function TableBatch({ openFiles, folder }: Props) {
             {catalog && <span className="tdot on" />}
           </button>
           <button className="ib" title={t('tbl.cat.open')} aria-label={t('tbl.cat.open')} disabled={!catalog} onClick={() => setCatalogOpen(true)}><Ico d={ICONS.table} /></button>
-          <button className="ib" title={t('tbl.cat.substituteHint')} aria-label={t('tbl.cat.substitute')} disabled={!catalog || !table || running} onClick={substitute}><Ico d={ICONS.plug} /></button>
+          <span className="tsep" />
+          <span className="tseg tstage" role="group" aria-label={t('tbl.stage.label')}>
+            {(['prep', 'lamps'] as const).map((k) => (
+              <button
+                key={k}
+                className={stage === k ? 'on' : ''}
+                aria-pressed={stage === k}
+                disabled={!table1 || running}
+                title={t(`tbl.stage.${k}Hint`)}
+                onClick={() => {
+                  setStage(k);
+                  setRange(null);
+                  setEdit(null);
+                  if (k === 'lamps' && !catalog) setNote(t('tbl.cat.needForStage2'));
+                }}
+              >
+                {t(`tbl.stage.${k}`)}
+              </button>
+            ))}
+          </span>
+          </>)}
           {table && (
             <>
               <span className="tsep" />
-              <span className="tseg tstage" role="group" aria-label={t('tbl.stage.label')}>
-                {(['prep', 'lamps'] as const).map((k) => (
-                  <button key={k} className={stage === k ? 'on' : ''} aria-pressed={stage === k} title={t(`tbl.stage.${k}Hint`)} onClick={() => setStage(k)}>{t(`tbl.stage.${k}`)}</button>
-                ))}
-              </span>
-              <span className="tseg" role="group" aria-label={t('tbl.view.colSets')}>
-                {(['body', 'led', 'lamps', 'all'] as const).map((k) => (
-                  <button key={k} className={colSet === k ? 'on' : ''} aria-pressed={colSet === k} onClick={() => setColSet(k)}>{t(`tbl.view.${k}`)}</button>
-                ))}
-              </span>
+              {kind === 'lamps' && <>
               <button className="ib" title={t('tbl.view.expandAll')} aria-label={t('tbl.view.expandAll')} onClick={() => expandAll(true)} disabled={filtering}><Ico d={ICONS.expand} /></button>
               <button className="ib" title={t('tbl.view.collapseAll')} aria-label={t('tbl.view.collapseAll')} onClick={() => expandAll(false)} disabled={filtering}><Ico d={ICONS.collapse} /></button>
+              </>}
               {activeFilters.length > 0 && (
                 <button className="ib" title={t('tbl.view.resetFilters', { n: activeFilters.length })} aria-label={t('tbl.view.resetFilters', { n: activeFilters.length })} onClick={() => setColFilters({})}>
                   <Ico d={ICONS.noFilter} />
@@ -1228,7 +1183,7 @@ export function TableBatch({ openFiles, folder }: Props) {
                       key={col.id}
                       className={`tsort${col.id in leftOf ? ` tstick${col.id === 'base' ? ' tlast' : ''}` : ''}`}
                       style={colStyle(col.id)}
-                      title={`${col.title ?? col.label}\n${t('tbl.sortHint')}`}
+                      title={kind === 'led' ? `${col.title ?? col.label}\n${t('tbl.sortHint')}` : (col.title ?? col.label)}
                       onClick={() => !running && sortColumn(col)}
                     >
                       {col.label}
@@ -1309,7 +1264,7 @@ export function TableBatch({ openFiles, folder }: Props) {
                         const inf = info(r, col);
                         const bad = errCols.get(col.kind === 'data' ? col.name : col.kind);
                         const isEdit = edit && edit.r === r && edit.col === col.id;
-                        const title = bad?.text ?? (inf.inherit ? t('tbl.inheritHint') : inf.unlinked ? t('tbl.unlinkedHint') : col.kind === 'file' ? pl.messages.filter((m) => m.level === 'info').map(msgText).join('\n') || pl.source : inf.cls === 'tcat' ? t('tbl.cat.fromCatalog') : inf.cls === 'tmeas' ? t('tbl.measureHint') : inf.cls === 'tcalc' ? t('tbl.cat.calc') : undefined);
+                        const title = bad?.text ?? (inf.inherit ? t('tbl.inheritLamp') : inf.unlinked ? t('tbl.unlinkedHint') : col.kind === 'file' ? pl.messages.filter((m) => m.level === 'info').map(msgText).join('\n') || pl.source : inf.cls === 'tlab' ? t('tbl.lampFluxHint') : inf.cls === 'tcalc' ? t('tbl.lorHint') : inf.cls === 'tro' ? t('tbl.stage2Hint') : undefined);
                         const cls = [
                           col.id in leftOf ? 'tstick' : '',
                           col.id === 'base' ? 'tlast' : '',
@@ -1324,7 +1279,7 @@ export function TableBatch({ openFiles, folder }: Props) {
                             key={col.id}
                             className={cls}
                             style={colStyle(col.id)}
-                            title={folded && col.kind === 'parts' ? summary(r) : title}
+                            title={folded && col.kind === 'base' ? summary(r) : title}
                             data-r={r}
                             data-c={col.id}
                             onMouseDown={(e) => {
@@ -1408,7 +1363,9 @@ export function TableBatch({ openFiles, folder }: Props) {
                                   ) : (
                                     <span className="ttog-sp" />
                                   ))}
-                                {folded && col.kind === 'parts' ? <span className="tsum">{summary(r)}</span> : renderCell(r, col)}
+                                {/* этап 2, свёрнутая группа — артикул светильника, а не первой лампы */}
+                                {folded && stage2 && col.kind === 'base' ? splitArticle(val(r, col)).base : renderCell(r, col)}
+                                {folded && col.kind === 'base' && <span className="tsum"> · {summary(r)}</span>}
                                 {inf.unlinked && <span className="tunl-mark"><Ico d={ICONS.unlink} size={12} /></span>}
                               </>
                             )}
@@ -1421,7 +1378,7 @@ export function TableBatch({ openFiles, folder }: Props) {
               </tbody>
             </table>
           ) : (
-            <div className="tempty muted">{reading ? t('tbl.reading', { done: reading.done, total: reading.total }) : t('tbl.emptyStart')}</div>
+            <div className="tempty muted">{reading ? t('tbl.reading', { done: reading.done, total: reading.total }) : stage2 ? t('tbl.cat.needForStage2') : t('tbl.emptyStart')}</div>
           )}
         </div>
         {table && showProblems && (
@@ -1505,13 +1462,15 @@ export function TableBatch({ openFiles, folder }: Props) {
         ) : (
           <div className="tfoot">
             <span className="small muted">
-              {!table
+              {!table1
                 ? t('tbl.needTable')
                 : !groups
                   ? t('tbl.needSources')
-                  : !nFmt
-                    ? t('tbl.needFormat')
-                    : t('tbl.summary', { ok: counts.ok + counts.warning, skip: counts.error, files: counts.outputs * nFmt })}
+                  : kind === 'lamps' && !catalog
+                    ? t('tbl.cat.needForStage2')
+                    : !nFmt
+                      ? t('tbl.needFormat')
+                      : t(kind === 'lamps' ? 'tbl.summaryLamps' : 'tbl.summary', { ok: runCounts.ok + runCounts.warning, skip: runCounts.error, files: runCounts.outputs * nFmt, skipped: s2?.skipped.reduce((a, x) => a + x.angles.reduce((b, y) => b + y.n, 0), 0) ?? 0 })}
             </span>
             <span className="grow" />
             <span className="tpath muted small" title={t('tbl.result')}>→ {outDir ? outDir.name : fsa ? t('tbl.askOnRunShort') : 'ZIP'}</span>
@@ -1522,8 +1481,8 @@ export function TableBatch({ openFiles, folder }: Props) {
               ))}
             </span>
             <IesDimsToggle disabled={!fmt.ies || running} compact />
-            <button className="btn tbtn" disabled={!table || !groups || !nFmt || !selReady} onClick={() => void run(true)}>{t('tbl.runSelected')}</button>
-            <button className="gsbtn" disabled={!table || !groups || !nFmt || counts.ok + counts.warning === 0} onClick={() => void run(false)}>{t('tbl.run')}</button>
+            <button className="btn tbtn" disabled={!runT || !groups || !nFmt || !selReady} onClick={() => void run(true)}>{t('tbl.runSelected')}</button>
+            <button className="gsbtn" disabled={!runT || !groups || !nFmt || runCounts.ok + runCounts.warning === 0} onClick={() => void run(false)}>{t('tbl.run')}</button>
           </div>
         )}
       </footer>

@@ -324,7 +324,8 @@
     "save": "Save",
     "saveAs": "Save as",
     "editing": "Edit",
-    "historyPanel": "History"
+    "historyPanel": "History",
+    "chartsExport": "Export charts…"
   },
   "about": {
     "version": "Version",
@@ -616,7 +617,9 @@
     "takeFolder": "From folder \"{{name}}\" ({{n}})",
     "mode_table": "From table",
     "mode_scenario": "Scenario",
-    "mode_charts": "Chart export"
+    "mode_charts": "Chart export",
+    "mode_led": "LED",
+    "mode_lamps": "Lamps"
   },
   "drawing": {
     "title": "Drawing",
@@ -661,7 +664,7 @@
     "all": "All {{n}}",
     "warnings": "Warnings only",
     "errors": "Errors only",
-    "hint": "Select by dragging (Shift extends, click the row number for the whole row). Ctrl+C / Ctrl+V copy and paste (also from Excel; one value fills the selection), Delete clears; only visible rows are affected. Double-click, Enter or F2 edits a cell; a grey cell comes from the group’s first row — double-click unlinks it. Click a header to sort (groups stay together; third click — default order); the row under the headers filters: text or “>500”, “<0.1”, “=36”. The triangle next to an article collapses its group. Right-click or ⋯ opens the row menu. Ctrl + wheel or wheel over the scrollbar scrolls horizontally; drag a header border to resize a column.",
+    "hint": "Two tabs. “LED” — the ImportData table: a row = the file named as LuminaireNumber (no file — ✕); several CCTs in CCT (and fluxes in LuminousFlux) separated by comma, space or line — a file “<article> @ <CCT>K” each. “Lamps” — two stages. 1 · Luminaires: the luminaire row (metadata, socket) and its measurements with the same article below — angle from the file name, LuminaireFlux from the file, you enter LampFlux (flux of all lamps in the measurement); LOR = LuminaireFlux / (NumberOfLamps × LampFlux). Grey cells come from the luminaire row. 2 · Lamps: after loading the catalog — lamps of the same socket and angle, flux = lamp flux × LOR × lamps; view, save and run only. The table is built from the files; your own (.xlsx) can replace it. Select with the mouse (Shift — extend), Ctrl+C / Ctrl+V incl. from Excel, Delete — clear, double click / Enter / F2 — edit; the row under the headers filters (“>500”, “=36”).",
     "emptyStart": "Open files or connect a folder — the table is built from them",
     "emptyNoTable": "No table found: choose an .xlsx file or create a new table",
     "detSource": "source {{file}}",
@@ -680,8 +683,8 @@
       "noColumn": "The table has no {{col}} column",
       "noArticle": "No article number",
       "measureRow": "Measurement — LOR source for lamp rows; not written to the output",
-      "noLampFlux": "No measured lamp flux (MeasuredLampFlux) — LOR cannot be calculated",
-      "lorOver1": "LOR {{v}} exceeds 1 — check the measured lamp flux",
+      "noLampFlux": "No measured lamp flux (LampFlux) — LOR cannot be calculated",
+      "lorOver1": "LOR {{v}} exceeds 1 — check LampFlux and NumberOfLamps",
       "lampsSkipped": "{{socket}} lamps without a measurement of their angle are not added: {{list}}",
       "noLor": "No LOR (LightOutputRatio) — luminaire flux cannot be calculated",
       "noSource": "No file with this article among the sources",
@@ -707,7 +710,11 @@
       "noMeasureSet": "No “~ angle” measurement for accessories “{{acc}}” — a file “<article> ~ <angle> + {{acc}}” is needed",
       "noMeasureAngle": "No measurement for {{want}}° — lamp is not added",
       "badMaxDir": "MaxDirection is 0 (C0) or 90 (C90), now “{{v}}”",
-      "maxOffQuadrant": "Intensity maximum at C{{c}}° — rotated by the nearest plane C{{q}}° → C{{to}}°"
+      "maxOffQuadrant": "Intensity maximum at C{{c}}° — rotated by the nearest plane C{{q}}° → C{{to}}°",
+      "angleVsFile": "Angle {{v}}° differs from the file name ({{file}}°)",
+      "badLampCount": "NumberOfLamps: integer from 1 expected (“{{v}}”)",
+      "badLumFlux": "LuminaireFlux: flux above 0 expected (“{{v}}”)",
+      "fluxVsFile": "Measurement file flux: {{v}} lm"
     },
     "paste": "Paste into selected cells (Ctrl+V)",
     "pasteDenied": "The browser did not allow reading the clipboard — press Ctrl+V",
@@ -777,7 +784,8 @@
         "angle": "Angle"
       },
       "shown": "shown: {{n}}",
-      "loadedHint": "Lamp catalogue: {{name}} · {{n}} lamps. Click to load another"
+      "loadedHint": "Lamp catalogue: {{name}} · {{n}} lamps. Click to load another",
+      "needForStage2": "Load the lamp catalog — lamps are added automatically"
     },
     "sortHint": "Click to sort ▲ / ▼ / default",
     "filterPh": "filter",
@@ -806,21 +814,27 @@
       "CRI": "Colour rendering index",
       "Power": "Set power, W",
       "LampNumber": "Lamp article",
-      "MaxDirection": "Where to turn the intensity maximum (rotation in 90° steps before symmetrisation; housing turns with it): 0 — to C0 (+X), wall washers; 90 — to C90 (+Y), road luminaires. Empty — no rotation"
+      "MaxDirection": "Where to turn the intensity maximum (rotation in 90° steps before symmetrisation; housing turns with it): 0 — to C0 (+X), wall washers; 90 — to C90 (+Y), road luminaires. Empty — no rotation",
+      "LuminaireNumber": "luminaire article; the row file is found by it",
+      "LuminaireFlux": "luminaire flux in the measurement, lm (from the file)",
+      "LampFlux": "flux of all lamps in the measurement, lm (lab report)"
     },
     "measureHint": "From the measurement file (angle from the file name)",
     "grp": {
       "measures": "measurements: {{m}} · lamps: {{n}}",
       "lamps": "lamps: {{n}}",
       "modes": "modes: {{n}}",
-      "configs": "configurations: {{n}}"
+      "configs": "configurations: {{n}}",
+      "lampRows": "lamps: {{n}}",
+      "measureRows": "measurements: {{n}}"
     },
     "stage": {
       "label": "Stage",
-      "prep": "1 · Preparation",
+      "prep": "1 · Luminaires",
       "lamps": "2 · Lamps",
-      "prepHint": "Files, metadata, measured lamp flux → LOR",
-      "lampsHint": "Catalog lamps: lamp flux × LOR of the same-angle measurement"
+      "prepHint": "Luminaires and measurements: metadata, angle, measured lamp flux → LOR",
+      "lampsHint": "Catalog lamps of the same socket and angle: lamp flux × LOR × lamps (view only)",
+      "lampsFile": "lamps"
     },
     "view": {
       "colSets": "Column set",
@@ -871,7 +885,10 @@
       "toggle": "Show / hide the problem list",
       "panel": "Problems · {{n}}",
       "badMaxDir": "Invalid MaxDirection",
-      "maxOffQuadrant": "Maximum not at C0 / C90 / C180 / C270"
+      "maxOffQuadrant": "Maximum not at C0 / C90 / C180 / C270",
+      "angleVsFile": "Angle differs from file name",
+      "badLampCount": "Invalid number of lamps",
+      "badLumFlux": "No luminaire flux"
     },
     "helpTitle": "How to work with the table",
     "askOnRunShort": "folder — on run",
@@ -889,7 +906,15 @@
         "0": "maximum to C0 (+X)",
         "90": "maximum to C90 (+Y)"
       }
-    }
+    },
+    "isLampTable": "This is a lamp luminaire table — open it on the “Lamps” tab",
+    "isLedTable": "This is an LED luminaire table — open it on the “LED” tab",
+    "loadedRows": "{{name}}: {{n}} rows",
+    "lampFluxHint": "Flux of all lamps in the luminaire during the measurement (lab report)",
+    "lorHint": "LOR = LuminaireFlux / (NumberOfLamps × LampFlux)",
+    "stage2Hint": "Stage 2 is derived from stage 1 and the catalog — edit stage 1",
+    "inheritLamp": "From the luminaire row",
+    "summaryLamps": "Ready rows: {{ok}} · skipped: {{skip}} · lamps without angle measurement: {{skipped}} · output files: {{files}}"
   },
   "user": {
     "title": "User",

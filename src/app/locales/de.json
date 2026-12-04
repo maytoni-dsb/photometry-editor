@@ -324,7 +324,8 @@
     "save": "Speichern",
     "saveAs": "Speichern unter",
     "editing": "Bearbeiten",
-    "historyPanel": "Verlauf"
+    "historyPanel": "Verlauf",
+    "chartsExport": "Grafiken exportieren…"
   },
   "about": {
     "version": "Version",
@@ -616,7 +617,9 @@
     "takeFolder": "Aus Ordner „{{name}}“ ({{n}})",
     "mode_table": "Nach Tabelle",
     "mode_scenario": "Szenario",
-    "mode_charts": "Grafikexport"
+    "mode_charts": "Grafikexport",
+    "mode_led": "LED",
+    "mode_lamps": "Lampen"
   },
   "drawing": {
     "title": "Zeichnung",
@@ -661,7 +664,7 @@
     "all": "Alle {{n}}",
     "warnings": "Nur Warnungen",
     "errors": "Nur Fehler",
-    "hint": "Auswahl durch Ziehen (Shift erweitert, Klick auf die Zeilennummer — ganze Zeile). Strg+C / Strg+V kopieren und einfügen (auch aus Excel; ein Wert füllt die Auswahl), Entf löscht; nur sichtbare Zeilen. Doppelklick, Enter oder F2 — Zelle bearbeiten; eine graue Zelle stammt aus der ersten Zeile der Gruppe — Doppelklick löst sie. Klick auf die Kopfzeile sortiert (Gruppen bleiben zusammen; dritter Klick — Standardreihenfolge); die Zeile darunter filtert: Text oder „>500“, „<0.1“, „=36“. Das Dreieck am Artikel klappt die Gruppe ein. Rechtsklick oder ⋯ — Zeilenmenü. Strg + Mausrad oder Mausrad über der Bildlaufleiste — horizontal; Spaltenbreite durch Ziehen der Kopfgrenze.",
+    "hint": "Zwei Reiter. „LED“ — die ImportData-Tabelle: eine Zeile = Datei mit dem Namen aus LuminaireNumber (keine Datei — ✕); mehrere CCT in CCT (und Lichtströme in LuminousFlux) durch Komma, Leerzeichen oder Zeile getrennt — je eine Datei „<Artikel> @ <CCT>K“. „Lampen“ — zwei Schritte. 1 · Leuchten: Leuchtenzeile (Metadaten, Sockel) und darunter Messungen mit gleichem Artikel — Winkel aus dem Dateinamen, LuminaireFlux aus der Datei, LampFlux tragen Sie ein (Strom aller Lampen bei der Messung); LOR = LuminaireFlux / (NumberOfLamps × LampFlux). Graue Zellen stammen aus der Leuchtenzeile. 2 · Lampen: nach dem Laden des Katalogs — Lampen gleichen Sockels und Winkels, Lichtstrom = Lampenstrom × LOR × Lampen; nur Ansicht, Speichern und Start. Die Tabelle entsteht aus den Dateien; eine eigene (.xlsx) kann sie ersetzen. Auswahl mit der Maus (Shift — erweitern), Strg+C / Strg+V auch aus Excel, Entf — leeren, Doppelklick / Enter / F2 — bearbeiten; die Zeile unter den Köpfen filtert („>500“, „=36“).",
     "emptyStart": "Dateien öffnen oder Ordner verbinden — die Tabelle wird daraus erstellt",
     "emptyNoTable": "Keine Tabelle gefunden: .xlsx-Datei wählen oder neue Tabelle anlegen",
     "detSource": "Quelle {{file}}",
@@ -680,8 +683,8 @@
       "noColumn": "Die Tabelle hat keine Spalte {{col}}",
       "noArticle": "Keine Artikelnummer",
       "measureRow": "Messung — LOR-Quelle für Lampenzeilen; wird nicht geschrieben",
-      "noLampFlux": "Kein Lampenstrom der Messung (MeasuredLampFlux) — LOR nicht berechenbar",
-      "lorOver1": "LOR {{v}} größer als 1 — Lampenstrom der Messung prüfen",
+      "noLampFlux": "Kein Lampenstrom der Messung (LampFlux) — LOR nicht berechenbar",
+      "lorOver1": "LOR {{v}} größer als 1 — LampFlux und NumberOfLamps prüfen",
       "lampsSkipped": "{{socket}}-Lampen ohne Messung ihres Winkels werden nicht eingefügt: {{list}}",
       "noLor": "Kein LOR (LightOutputRatio) — Leuchtenstrom nicht berechenbar",
       "noSource": "Keine Datei mit diesem Artikel unter den Quellen",
@@ -707,7 +710,11 @@
       "noMeasureSet": "Keine Messung „~ Winkel“ für die Ausstattung „{{acc}}“ — Datei „<Artikel> ~ <Winkel> + {{acc}}“ nötig",
       "noMeasureAngle": "Keine Messung für {{want}}° — Lampe wird nicht eingefügt",
       "badMaxDir": "MaxDirection ist 0 (C0) oder 90 (C90), jetzt „{{v}}“",
-      "maxOffQuadrant": "Lichtstärkemaximum bei C{{c}}° — gedreht nach der nächsten Ebene C{{q}}° → C{{to}}°"
+      "maxOffQuadrant": "Lichtstärkemaximum bei C{{c}}° — gedreht nach der nächsten Ebene C{{q}}° → C{{to}}°",
+      "angleVsFile": "Winkel {{v}}° weicht vom Dateinamen ab ({{file}}°)",
+      "badLampCount": "NumberOfLamps: ganze Zahl ab 1 erwartet („{{v}}“)",
+      "badLumFlux": "LuminaireFlux: Lichtstrom über 0 erwartet („{{v}}“)",
+      "fluxVsFile": "Lichtstrom in der Messdatei: {{v}} lm"
     },
     "paste": "In ausgewählte Zellen einfügen (Strg+V)",
     "pasteDenied": "Der Browser hat den Zugriff auf die Zwischenablage verweigert — Strg+V drücken",
@@ -777,7 +784,8 @@
         "angle": "Winkel"
       },
       "shown": "angezeigt: {{n}}",
-      "loadedHint": "Lampenkatalog: {{name}} · {{n}} Lampen. Klick — anderen laden"
+      "loadedHint": "Lampenkatalog: {{name}} · {{n}} Lampen. Klick — anderen laden",
+      "needForStage2": "Lampenkatalog laden — Lampen werden automatisch eingefügt"
     },
     "sortHint": "Klick — sortieren ▲ / ▼ / Standard",
     "filterPh": "Filter",
@@ -806,21 +814,27 @@
       "CRI": "Farbwiedergabeindex",
       "Power": "Leistung der Bestückung, W",
       "LampNumber": "Lampenartikel",
-      "MaxDirection": "Wohin das Lichtstärkemaximum drehen (in 90°-Schritten vor der Symmetrierung; Gehäuse dreht mit): 0 — nach C0 (+X), Wandfluter; 90 — nach C90 (+Y), Straßenleuchten. Leer — nicht drehen"
+      "MaxDirection": "Wohin das Lichtstärkemaximum drehen (in 90°-Schritten vor der Symmetrierung; Gehäuse dreht mit): 0 — nach C0 (+X), Wandfluter; 90 — nach C90 (+Y), Straßenleuchten. Leer — nicht drehen",
+      "LuminaireNumber": "Artikel der Leuchte; die Datei der Zeile wird danach gesucht",
+      "LuminaireFlux": "Leuchtenstrom bei der Messung, lm (aus der Datei)",
+      "LampFlux": "Lichtstrom aller Lampen bei der Messung, lm (Laborprotokoll)"
     },
     "measureHint": "Aus der Messdatei (Winkel aus dem Dateinamen)",
     "grp": {
       "measures": "Messungen: {{m}} · Lampen: {{n}}",
       "lamps": "Lampen: {{n}}",
       "modes": "Modi: {{n}}",
-      "configs": "Ausstattungen: {{n}}"
+      "configs": "Ausstattungen: {{n}}",
+      "lampRows": "Lampen: {{n}}",
+      "measureRows": "Messungen: {{n}}"
     },
     "stage": {
       "label": "Schritt",
-      "prep": "1 · Vorbereitung",
+      "prep": "1 · Leuchten",
       "lamps": "2 · Lampen",
-      "prepHint": "Dateien, Metadaten, Lampenstrom der Messung → LOR",
-      "lampsHint": "Katalog-Lampen: Lampenstrom × LOR der Messung gleichen Winkels"
+      "prepHint": "Leuchten und Messungen: Metadaten, Winkel, Lampenstrom der Messung → LOR",
+      "lampsHint": "Katalog-Lampen gleichen Sockels und Winkels: Lampenstrom × LOR × Lampen (nur Ansicht)",
+      "lampsFile": "Lampen"
     },
     "view": {
       "colSets": "Spaltensatz",
@@ -871,7 +885,10 @@
       "toggle": "Problemliste ein- / ausblenden",
       "panel": "Probleme · {{n}}",
       "badMaxDir": "Ungültiger MaxDirection",
-      "maxOffQuadrant": "Maximum nicht bei C0 / C90 / C180 / C270"
+      "maxOffQuadrant": "Maximum nicht bei C0 / C90 / C180 / C270",
+      "angleVsFile": "Winkel weicht vom Dateinamen ab",
+      "badLampCount": "Ungültige Lampenzahl",
+      "badLumFlux": "Kein Leuchtenstrom"
     },
     "helpTitle": "Arbeiten mit der Tabelle",
     "askOnRunShort": "Ordner — beim Start",
@@ -889,7 +906,15 @@
         "0": "Maximum nach C0 (+X)",
         "90": "Maximum nach C90 (+Y)"
       }
-    }
+    },
+    "isLampTable": "Das ist eine Tabelle für Lampenleuchten — auf dem Reiter „Lampen“ öffnen",
+    "isLedTable": "Das ist eine Tabelle für LED-Leuchten — auf dem Reiter „LED“ öffnen",
+    "loadedRows": "{{name}}: {{n}} Zeilen",
+    "lampFluxHint": "Lichtstrom aller Lampen der Leuchte bei der Messung (Laborprotokoll)",
+    "lorHint": "LOR = LuminaireFlux / (NumberOfLamps × LampFlux)",
+    "stage2Hint": "Schritt 2 ergibt sich aus Schritt 1 und dem Katalog — Schritt 1 bearbeiten",
+    "inheritLamp": "Aus der Leuchtenzeile",
+    "summaryLamps": "Bereit: {{ok}} · übersprungen: {{skip}} · Lampen ohne Winkelmessung: {{skipped}} · Dateien: {{files}}"
   },
   "user": {
     "title": "Benutzer",
