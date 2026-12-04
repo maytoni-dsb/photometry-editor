@@ -680,6 +680,9 @@
       "noColumn": "The table has no {{col}} column",
       "noArticle": "No article number",
       "measureRow": "Measurement — LOR source for lamp rows; not written to the output",
+      "noLampFlux": "No measured lamp flux (MeasuredLampFlux) — LOR cannot be calculated",
+      "lorOver1": "LOR {{v}} exceeds 1 — check the measured lamp flux",
+      "lampsSkipped": "{{socket}} lamps without a measurement of their angle are not added: {{list}}",
       "noLor": "No LOR (LightOutputRatio) — luminaire flux cannot be calculated",
       "noSource": "No file with this article among the sources",
       "bothFormats": "Both IES and LDT exist — LDT is used ({{file}})",
@@ -702,7 +705,7 @@
       "lorMismatch": "Lamps at {{angle}}° have different LOR: {{list}} — must be one value",
       "needSocket": "There are “~ angle” measurements — set the socket, this is a luminaire for a lamp",
       "noMeasureSet": "No “~ angle” measurement for accessories “{{acc}}” — a file “<article> ~ <angle> + {{acc}}” is needed",
-      "noMeasureAngle": "No measurement at {{want}}°: the nearest ({{near}}°) belongs to another lamp of the same socket",
+      "noMeasureAngle": "No measurement for {{want}}° — lamp is not added",
       "badMaxDir": "MaxDirection is 0 (C0) or 90 (C90), now “{{v}}”",
       "maxOffQuadrant": "Intensity maximum at C{{c}}° — rotated by the nearest plane C{{q}}° → C{{to}}°"
     },
@@ -758,6 +761,7 @@
       "substituteHint": "For each luminaire for a lamp — a row per catalogue lamp with the same socket",
       "loaded": "Lamp catalogue {{name}}: {{n}} lamps",
       "added": "Lamp rows added: {{n}}",
+      "skipped": "lamps skipped without angle measurement: {{n}}",
       "noColumns": "no “Article”, “Socket”, “Flux” columns",
       "title": "Lamp catalogue",
       "count": "{{n}} lamps, {{s}} sockets",
@@ -811,6 +815,13 @@
       "modes": "modes: {{n}}",
       "configs": "configurations: {{n}}"
     },
+    "stage": {
+      "label": "Stage",
+      "prep": "1 · Preparation",
+      "lamps": "2 · Lamps",
+      "prepHint": "Files, metadata, measured lamp flux → LOR",
+      "lampsHint": "Catalog lamps: lamp flux × LOR of the same-angle measurement"
+    },
     "view": {
       "colSets": "Column set",
       "body": "Housing",
@@ -849,6 +860,9 @@
       "badLor": "Invalid LOR",
       "noArticle": "No article",
       "measureRow": "Measurement",
+      "noLampFlux": "No lamp flux",
+      "lorOver1": "LOR above 1",
+      "lampsSkipped": "Lamps without angle measurement",
       "noLor": "No LOR",
       "cctNeeded": "Set CCTs missing",
       "cctRepeat": "Set CCTs repeat",

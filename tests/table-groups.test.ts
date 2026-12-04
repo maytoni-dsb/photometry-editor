@@ -7,6 +7,7 @@ import {
   colIdx,
   groupIndex,
   groupSources,
+  fluxOfGroups,
   lorOfGroups,
   maxPlane,
   maxRotation,
@@ -22,7 +23,8 @@ import {
 import {
   catalogFromCells,
   joinArticle,
-  lampCells,
+  refreshLamps,
+  refreshMeasures,
   measureIndex,
   parseMeasure,
   cctFromCatalog,
@@ -161,16 +163,15 @@ describe('v0.34', () => {
     expect(cctFromCatalog('2700 K')).toBe('2700');
   });
 
-  it('ближайшее измерение — только если между углами нет другой лампы', () => {
+  it('v0.42: измерение — только того же угла (±0,5°) и набора комплектующих', () => {
     const ms = measureIndex(['l ~ 36', 'l ~ 60', 'l ~ 120 + honeycomb']).get('l')!;
     expect(ms.map((m) => m.accKey)).toEqual(['', '', 'honeycomb']);
-    const lamps = [24, 36, 38, 45, 60];
-    expect(pickMeasure(ms, 38, '', lamps)).toMatchObject({ exact: false, m: { angle: 36 } });
-    expect(pickMeasure(ms, 45, '', lamps)).toMatchObject({ m: null, reason: 'blocked', near: 36 });
-    expect(pickMeasure(ms, 24, '', lamps)).toMatchObject({ exact: false, m: { angle: 36 } });
-    expect(pickMeasure(ms, 36, 'honeycomb', lamps)).toMatchObject({ m: null, reason: 'blocked', near: 120 });
-    expect(pickMeasure(ms, 100, 'honeycomb', lamps)).toMatchObject({ exact: false, m: { angle: 120 } });
-    expect(pickMeasure(ms, 36, 'lens', lamps)).toMatchObject({ m: null, reason: 'noSet' });
+    expect(pickMeasure(ms, 36, '')).toMatchObject({ exact: true, m: { angle: 36 } });
+    expect(pickMeasure(ms, 36.4, '')).toMatchObject({ m: { angle: 36 } });
+    expect(pickMeasure(ms, 38, '')).toMatchObject({ m: null, reason: 'noAngle' });
+    expect(pickMeasure(ms, 120, 'honeycomb')).toMatchObject({ m: { angle: 120 } });
+    expect(pickMeasure(ms, 36, 'honeycomb')).toMatchObject({ m: null, reason: 'noAngle' });
+    expect(pickMeasure(ms, 36, 'lens')).toMatchObject({ m: null, reason: 'noSet' });
   });
 
   it('светильник под лампу с комплектующими: строки «лампа × набор», измерение своего набора', () => {
@@ -279,20 +280,19 @@ describe('лампы', () => {
 
     const t = tableFromSources(groups, CATALOG);
     const arts = t.rows.map((_, r) => cell(t, r, 'LuminaireNumber'));
-    // порядок по умолчанию: светильник, затем лампы по артикулу (естественно)
-    expect(arts).toEqual(['DL094-GU10-W', 'DL094-GU10-W ~ 36', 'DL094-GU10-W ~ 60', 'DL094-GU10-W + GU10-5W-3K-24', 'DL094-GU10-W + GU10-5W-3K-36', 'DL094-GU10-W + GU10-7W-4K-60']);
-    expect(cell(t, 4, 'LightOutputRatio')).toBe('0.83');
-    expect(cell(t, 4, 'LuminousFlux')).toBe('332');
-    expect(cell(t, 5, 'LuminousFlux')).toBe('456');
-    expect(cell(t, 4, 'LuminaireLength')).toBe('0.094'); // общее поле от светильника
+    // порядок по умолчанию: светильник, измерения, лампы по артикулу; лампа 24° без измерения не подставляется (v0.42)
+    expect(arts).toEqual(['DL094-GU10-W', 'DL094-GU10-W ~ 36', 'DL094-GU10-W ~ 60', 'DL094-GU10-W + GU10-5W-3K-36', 'DL094-GU10-W + GU10-7W-4K-60']);
+    expect(cell(t, 3, 'LightOutputRatio')).toBe('0.83');
+    expect(cell(t, 3, 'LuminousFlux')).toBe('332');
+    expect(cell(t, 4, 'LuminousFlux')).toBe('456');
+    expect(cell(t, 3, 'LuminaireLength')).toBe('0.094'); // общее поле от светильника
     const plans = planTable(t, groupIndex(groups), CATALOG);
-    expect(plans.map((p) => p.status)).toEqual(['base', 'base', 'base', 'warning', 'ok', 'ok']);
-    expect(plans[3].messages.map((m) => m.code)).toContain('nearestAngle');
+    expect(plans.map((p) => p.status)).toEqual(['base', 'base', 'base', 'ok', 'ok']);
     expect(plans[3].sourceKey).toBe('dl094-gu10-w ~ 36');
 
     // файл лампы: поток лампы из каталога, КПД измерения
     const src = groups.get('dl094-gu10-w ~ 60')!.ldt!.photometry;
-    const q = applyRow(src, t, 5, 0).photometry;
+    const q = applyRow(src, t, 4, 0).photometry;
     expect(q.absolute).toBe(false);
     expect(q.lamps[0].flux).toBeCloseTo(600, 3);
     expect(summarize(q).lor).toBeCloseTo(76, 1);
@@ -317,36 +317,45 @@ describe('лампы', () => {
     expect(t.rows.map((_, r) => cell(t, r, 'LampBeamAngle'))).toEqual(['', '38', '100']);
     let plans = planTable(t, groupIndex(groups), CATALOG);
     expect(plans[0].messages.filter((m) => m.level === 'error').map((m) => m.code)).toEqual(['needSocket']);
-    // измерения в результат не пишутся: расхождение названия в файлах — не предупреждение
-    expect(plans.slice(1).map((p) => p.status)).toEqual(['base', 'base']);
+    // измерения в результат не пишутся: расхождение названия в файлах — не предупреждение (только «нет потока лампы»)
+    expect(plans.slice(1).map((p) => p.messages.filter((m) => m.level !== 'info').map((m) => m.code))).toEqual([['noLampFlux'], ['noLampFlux']]);
     // цоколь вписан → лампы подставляются, КПД нет (абсолютная фотометрия) — понятная ошибка, без ошибки потока
     t = { ...t, rows: t.rows.map((r, i) => (i === 0 ? r.map((x, j) => (j === colIdx(t, 'LampSocket') ? 'GU10' : x)) : r)) };
-    t = substituteLamps(syncGroups(t), CATALOG, measuresOf(groups), lorOfGroups(groups)).table;
-    plans = planTable(t, groupIndex(groups), CATALOG);
-    const lamp = plans.find((p) => p.article === 'DL042-01-RD-W + GU10-5W-3K-36')!;
+    const cat = catalogFromCells([
+      ['Article', 'Socket', 'Flux', 'Angle', 'CCT'],
+      ['G38-3K', 'GU10', '600', '38', '3000'],
+      ['G38-4K', 'GU10', '650', '38', '4000'],
+      ['G24', 'GU10', '500', '24', '3000'],
+      ['G100', 'GU10', '700', '100', '3000'],
+    ]);
+    const r = substituteLamps(syncGroups(t), cat, measuresOf(groups));
+    t = r.table;
+    // лампы без измерения своего угла (24°) не подставляются
+    expect(r.skipped).toBe(1);
+    expect(t.rows.map((_, i) => cell(t, i, 'LuminaireNumber')).filter((a) => a.includes(' + '))).toEqual([
+      'DL042-01-RD-W + G38-3K',
+      'DL042-01-RD-W + G38-4K',
+      'DL042-01-RD-W + G100',
+    ]);
+    plans = planTable(t, groupIndex(groups), cat);
+    expect(plans[0].messages.find((m) => m.code === 'lampsSkipped')?.params).toMatchObject({ list: '24° (1)' });
+    const lamp = plans.find((p) => p.article === 'DL042-01-RD-W + G38-3K')!;
     expect(lamp.sourceKey).toBe('dl042-01-rd-w ~ 38');
     expect(lamp.messages.filter((m) => m.level === 'error').map((m) => m.code)).toEqual(['noLor']);
-  });
-
-  it('КПД по углу: разные значения у ламп одного угла — ошибка', () => {
-    const files: SourceFile[] = [{ name: 'L ~ 36.ldt', fmt: 'ldt', photometry: measure(0.8, 500) }];
-    const groups = groupSources(files);
-    let t = tableFromSources(groups);
-    t = { ...t, rows: t.rows.map((r) => r.map((x, j) => (j === colIdx(t, 'LampSocket') ? 'GU10' : x))) };
-    const cat = catalogFromCells([
-      ['Article', 'Socket', 'Flux', 'Angle'],
-      ['A36', 'GU10', '400', '36'],
-      ['B36', 'GU10', '500', '36'],
-    ]);
-    t = substituteLamps(t, cat, measuresOf(groups), lorOfGroups(groups)).table;
-    expect(planTable(t, groupIndex(groups)).filter((p) => p.status === 'error')).toHaveLength(0);
-    const lor = colIdx(t, 'LightOutputRatio');
-    t = { ...t, rows: t.rows.map((r, i) => (i === 3 ? r.map((x, j) => (j === lor ? '0.7' : x)) : r)) };
-    t = lampCells(t, 3, cat, measuresOf(groups), lorOfGroups(groups));
-    expect(cell(t, 3, 'LuminousFlux')).toBe('350');
-    const plans = planTable(t, groupIndex(groups));
-    expect(plans[2].messages.map((m) => m.code)).toContain('lorMismatch');
-    expect(plans[3].status).toBe('error');
+    // поток лампы измерения из протокола → КПД измерения → КПД и поток строк ламп того же угла
+    const fluxOf = fluxOfGroups(groups);
+    const lab = (fluxOf('dl042-01-rd-w ~ 38') ?? 0) / 0.8;
+    const r38 = t.rows.findIndex((_, i) => cell(t, i, 'LuminaireNumber') === 'DL042-01-RD-W ~ 38');
+    t = { ...t, rows: t.rows.map((row, i) => (i === r38 ? row.map((x, j) => (j === colIdx(t, 'MeasuredLampFlux') ? String(lab) : x)) : row)) };
+    t = refreshLamps(refreshMeasures(t, lorOfGroups(groups), fluxOf), cat, measuresOf(groups));
+    expect(cell(t, r38, 'LightOutputRatio')).toBe('0.8');
+    const i3 = t.rows.findIndex((_, i) => cell(t, i, 'LuminaireNumber') === 'DL042-01-RD-W + G38-4K');
+    expect(cell(t, i3, 'LightOutputRatio')).toBe('0.8');
+    expect(cell(t, i3, 'LuminousFlux')).toBe('520');
+    expect(cell(t, i3, 'CCT')).toBe('4000');
+    plans = planTable(t, groupIndex(groups), cat);
+    expect(plans[r38].status).toBe('base');
+    expect(plans[i3].status).toBe('ok');
   });
 
   it('«Сохранить как»: лампа через « + », режим через « @ »', () => {

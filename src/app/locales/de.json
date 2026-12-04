@@ -680,6 +680,9 @@
       "noColumn": "Die Tabelle hat keine Spalte {{col}}",
       "noArticle": "Keine Artikelnummer",
       "measureRow": "Messung — LOR-Quelle für Lampenzeilen; wird nicht geschrieben",
+      "noLampFlux": "Kein Lampenstrom der Messung (MeasuredLampFlux) — LOR nicht berechenbar",
+      "lorOver1": "LOR {{v}} größer als 1 — Lampenstrom der Messung prüfen",
+      "lampsSkipped": "{{socket}}-Lampen ohne Messung ihres Winkels werden nicht eingefügt: {{list}}",
       "noLor": "Kein LOR (LightOutputRatio) — Leuchtenstrom nicht berechenbar",
       "noSource": "Keine Datei mit diesem Artikel unter den Quellen",
       "bothFormats": "IES und LDT vorhanden — LDT wird verwendet ({{file}})",
@@ -702,7 +705,7 @@
       "lorMismatch": "Lampen mit {{angle}}° haben unterschiedlichen LOR: {{list}} — muss einer sein",
       "needSocket": "Es gibt Messungen „~ Winkel“ — Sockel angeben, das ist eine Leuchte für Lampe",
       "noMeasureSet": "Keine Messung „~ Winkel“ für die Ausstattung „{{acc}}“ — Datei „<Artikel> ~ <Winkel> + {{acc}}“ nötig",
-      "noMeasureAngle": "Keine Messung bei {{want}}°: die nächste ({{near}}°) gehört zu einer anderen Lampe desselben Sockels",
+      "noMeasureAngle": "Keine Messung für {{want}}° — Lampe wird nicht eingefügt",
       "badMaxDir": "MaxDirection ist 0 (C0) oder 90 (C90), jetzt „{{v}}“",
       "maxOffQuadrant": "Lichtstärkemaximum bei C{{c}}° — gedreht nach der nächsten Ebene C{{q}}° → C{{to}}°"
     },
@@ -758,6 +761,7 @@
       "substituteHint": "Für jede Leuchte für Lampe — eine Zeile je Katalog­lampe mit gleichem Sockel",
       "loaded": "Lampenkatalog {{name}}: {{n}} Lampen",
       "added": "Lampenzeilen hinzugefügt: {{n}}",
+      "skipped": "Lampen ohne Winkelmessung übersprungen: {{n}}",
       "noColumns": "keine Spalten „Artikel“, „Sockel“, „Lichtstrom“",
       "title": "Lampenkatalog",
       "count": "{{n}} Lampen, {{s}} Sockel",
@@ -811,6 +815,13 @@
       "modes": "Modi: {{n}}",
       "configs": "Ausstattungen: {{n}}"
     },
+    "stage": {
+      "label": "Schritt",
+      "prep": "1 · Vorbereitung",
+      "lamps": "2 · Lampen",
+      "prepHint": "Dateien, Metadaten, Lampenstrom der Messung → LOR",
+      "lampsHint": "Katalog-Lampen: Lampenstrom × LOR der Messung gleichen Winkels"
+    },
     "view": {
       "colSets": "Spaltensatz",
       "body": "Gehäuse",
@@ -849,6 +860,9 @@
       "badLor": "Ungültiger LOR",
       "noArticle": "Kein Artikel",
       "measureRow": "Messung",
+      "noLampFlux": "Kein Lampenstrom",
+      "lorOver1": "LOR über 1",
+      "lampsSkipped": "Lampen ohne Winkelmessung",
       "noLor": "Kein LOR",
       "cctNeeded": "Farbtemperaturen fehlen",
       "cctRepeat": "Farbtemperaturen wiederholen sich",

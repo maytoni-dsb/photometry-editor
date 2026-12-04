@@ -23,6 +23,7 @@ import {
   groupPhotometry,
   groupSources,
   IMPORT_COLUMNS,
+  fluxOfGroups,
   lorOfGroups,
   measuresOf,
   mergeTable,
@@ -57,7 +58,7 @@ import {
   acceptDiverged,
   natCmp,
   refreshLamps,
-  setColumn,
+  refreshMeasures,
   sortOneGroup,
   unlinkDiverged,
   parseMeasure,
@@ -133,6 +134,7 @@ const SHOW_ORDER = [
   'LampSocket',
   'LampBeamAngle',
   'LightOutputRatio',
+  'MeasuredLampFlux',
   'NumberOfLampSets',
   'NumberOfLamps',
   'LampType',
@@ -147,7 +149,7 @@ type ColSet = 'body' | 'led' | 'lamps' | 'all';
 const COL_SETS: Record<Exclude<ColSet, 'all'>, string[]> = {
   body: ['LuminaireName', 'TypeIndicator', 'MaxDirection', 'LuminaireLength', 'LuminaireWidth', 'LuminaireHeight', 'LEOlength', 'LEOwidth'].map(lc),
   led: ['LuminaireName', 'SymmetryIndicator', 'MaxDirection', 'NumberOfLampSets', 'NumberOfLamps', 'LuminousFlux', 'CCT', 'CRI', 'Power'].map(lc),
-  lamps: ['LampSocket', 'LampType', 'LampBeamAngle', 'LightOutputRatio', 'LuminousFlux', 'CCT', 'CRI', 'Power'].map(lc),
+  lamps: ['LampSocket', 'LampType', 'LampBeamAngle', 'MeasuredLampFlux', 'LightOutputRatio', 'LuminousFlux', 'CCT', 'CRI', 'Power'].map(lc),
 };
 /** Колонки с кодами: в ячейке — код и расшифровка, правка — списком. */
 const ENUMS: Record<string, string[]> = {
@@ -269,6 +271,8 @@ export function TableBatch({ openFiles, folder }: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [colFilters, setColFilters] = useState<Record<string, string>>({});
   const [sortBy, setSortBy] = useState<{ col: string; dir: 1 | -1 } | null>(null);
+  /** Этап (v0.42): 1 — подготовка (файлы, метаданные, измерения), 2 — лампы из каталога. */
+  const [stage, setStage] = useState<'prep' | 'lamps'>('prep');
   const [colSet, setColSetState] = useState<ColSet>(() => load<ColSet>('tbl-colset', 'all'));
   const setColSet = (s: ColSet) => {
     setColSetState(s);
@@ -342,14 +346,15 @@ export function TableBatch({ openFiles, folder }: Props) {
   const groupsSig = groups ? `${mode}|${[...groups.keys()].join('|')}` : '';
   const measures = useMemo(() => (groups ? measuresOf(groups) : new Map()), [groups]);
   const lorOf = useMemo(() => (groups ? lorOfGroups(groups) : () => null), [groups]);
+  const fluxOf = useMemo(() => (groups ? fluxOfGroups(groups) : () => null), [groups]);
 
-  /** После любой правки: общие поля из первой строки группы, номера строк, строки ламп — из каталога. */
+  /**
+   * После любой правки: общие поля из первой строки группы, КПД измерений (поток файла ÷ поток лампы измерения),
+   * строки ламп — из каталога и КПД своего измерения, номера строк.
+   */
   const finish = useCallback(
-    (t0: ImportTable, cat = catalog?.lamps ?? null): ImportTable => {
-      // строки ламп: из каталога (если лампа в нём есть) и КПД измерения, если ячейка КПД пуста
-      return renumber(refreshLamps(syncGroups(t0), cat, measures, lorOf));
-    },
-    [catalog, measures, lorOf],
+    (t0: ImportTable, cat = catalog?.lamps ?? null): ImportTable => renumber(refreshLamps(refreshMeasures(syncGroups(t0), lorOf, fluxOf), cat, measures)),
+    [catalog, measures, lorOf, fluxOf],
   );
 
   /** Построить таблицу заново по файлам (правки таблицы пропадают). */
@@ -419,9 +424,10 @@ export function TableBatch({ openFiles, folder }: Props) {
   };
   const substitute = () => {
     if (!table || !catalog) return;
-    const r = substituteLamps(table, catalog.lamps, measures, lorOf);
+    const r = substituteLamps(finish(table), catalog.lamps, measures);
     commit(r.table);
-    setNote(t('tbl.cat.added', { n: r.added }));
+    setStage('lamps');
+    setNote(t('tbl.cat.added', { n: r.added }) + (r.skipped ? ` · ${t('tbl.cat.skipped', { n: r.skipped })}` : ''));
   };
 
   // ——— правка с отменой
@@ -555,11 +561,15 @@ export function TableBatch({ openFiles, folder }: Props) {
 
   // ——— группы: свёрнуты по умолчанию; фильтры разворачивают группы с подходящими строками
   const gkey = (r: number) => (table ? groupKey(table, r) : '') || `#${r}`;
+  /** Строка видна на этапе: подготовка — всё, кроме ламп; лампы — светильники под лампу и их лампы. */
+  const onStage = (p: RowPlan | undefined) => !!p && (stage === 'prep' ? p.kind !== 'lamp' : p.kind === 'lamp' || p.kind === 'lampHead');
   const members = useMemo(() => {
     const m = new Map<number, number[]>();
-    heads.forEach((h, r) => m.set(h, [...(m.get(h) ?? []), r]));
+    heads.forEach((h, r) => {
+      if (r === h || onStage(plans[r])) m.set(h, [...(m.get(h) ?? []), r]);
+    });
     return m;
-  }, [heads]);
+  }, [heads, plans, stage]); // eslint-disable-line react-hooks/exhaustive-deps
   const activeFilters = Object.entries(colFilters).filter(([, f]) => f.trim());
   const filtering = filter !== 'all' || activeFilters.length > 0;
   const ctxRows = new Set<number>();
@@ -567,7 +577,7 @@ export function TableBatch({ openFiles, folder }: Props) {
   if (filtering) {
     const ok = new Set(
       plans
-        .filter((p) => p.status !== 'empty' && (filter === 'all' || p.status === filter))
+        .filter((p) => onStage(p) && p.status !== 'empty' && (filter === 'all' || p.status === filter))
         .filter((p) => activeFilters.every(([id, f]) => {
           const c = allCols.find((x) => x.id === id);
           return !c || matchFilter(val(p.row, c), f);
@@ -576,7 +586,7 @@ export function TableBatch({ openFiles, folder }: Props) {
     );
     for (const r of ok) if (!ok.has(heads[r])) ctxRows.add(heads[r]);
     visible = plans.filter((p) => ok.has(p.row) || ctxRows.has(p.row));
-  } else visible = plans.filter((p) => heads[p.row] === p.row || open.has(gkey(p.row)));
+  } else visible = plans.filter((p) => onStage(p) && (heads[p.row] === p.row || open.has(gkey(p.row))));
   const multi = (r: number) => (members.get(r)?.length ?? 1) > 1;
   const isCollapsed = (r: number) => !filtering && heads[r] === r && multi(r) && !open.has(gkey(r));
   const RANK: Record<RowPlan['status'], number> = { empty: 0, base: 1, ok: 2, warning: 3, error: 4 };
@@ -644,9 +654,13 @@ export function TableBatch({ openFiles, folder }: Props) {
     if (COMMON.has(n) && !head) {
       return table?.unlinked?.[r]?.includes(n) ? { edit: true, cls: 'tunl', unlinked: true } : { edit: false, cls: 'tinh', inherit: true };
     }
-    if (kind === 'measure') return { edit: false, cls: 'tmeas' };
+    // v0.42: у измерения правится только поток лампы из протокола; КПД считается
+    if (kind === 'measure') return n === 'measuredlampflux' ? { edit: true, cls: 'tin' } : n === 'lightoutputratio' ? { edit: false, cls: 'tcalc' } : { edit: false, cls: 'tmeas' };
+    if (n === 'measuredlampflux') return { edit: false, cls: 'tna' };
     if (kind === 'lampHead' && LIGHT.has(n)) return { edit: false, cls: 'tna' };
     if (kind === 'led' && (n === 'lampbeamangle' || n === 'lightoutputratio')) return { edit: false, cls: 'tna' };
+    // КПД лампы — из измерения своего угла, правится только у измерения
+    if (kind === 'lamp' && n === 'lightoutputratio') return { edit: false, cls: 'tcalc' };
     if (kind === 'lamp' && catalog && art(r).parts.some((p) => findLamp(catalog.lamps, p))) {
       if (FROM_CATALOG.has(n)) return { edit: false, cls: 'tcat' };
       if (n === 'luminousflux') return { edit: false, cls: 'tcalc' };
@@ -664,12 +678,6 @@ export function TableBatch({ openFiles, folder }: Props) {
       if (col.kind === 'file') files[r] = v;
       else if (col.kind === 'data') {
         rows[r][col.ci] = v;
-        // КПД лампы — сразу во все строки ламп того же светильника, набора комплектующих и измерения (v0.34)
-        const pl = plans[r];
-        if (col.name === 'lightoutputratio' && pl?.kind === 'lamp' && pl.sourceKey)
-          plans.forEach((p) => {
-            if (p.kind === 'lamp' && p.sourceKey === pl.sourceKey && heads[p.row] === heads[r] && rows[p.row]) rows[p.row][col.ci] = v;
-          });
       } else {
         const a = splitArticle(rows[r][artCol] ?? '');
         if (col.kind === 'base') {
@@ -822,7 +830,6 @@ export function TableBatch({ openFiles, folder }: Props) {
         { label: t('tbl.prob.fixUnlink'), run: () => commit(unlinkDiverged(table, rows)) },
         { label: t('tbl.prob.fixAccept'), run: () => commit(acceptDiverged(table, rows)) },
       ];
-    if (code === 'lorMismatch') return [{ label: t('tbl.prob.fixLor'), run: () => commit(setColumn(table, rows, 'LightOutputRatio', '')) }];
     return [];
   };
 
@@ -1168,6 +1175,11 @@ export function TableBatch({ openFiles, folder }: Props) {
           {table && (
             <>
               <span className="tsep" />
+              <span className="tseg tstage" role="group" aria-label={t('tbl.stage.label')}>
+                {(['prep', 'lamps'] as const).map((k) => (
+                  <button key={k} className={stage === k ? 'on' : ''} aria-pressed={stage === k} title={t(`tbl.stage.${k}Hint`)} onClick={() => setStage(k)}>{t(`tbl.stage.${k}`)}</button>
+                ))}
+              </span>
               <span className="tseg" role="group" aria-label={t('tbl.view.colSets')}>
                 {(['body', 'led', 'lamps', 'all'] as const).map((k) => (
                   <button key={k} className={colSet === k ? 'on' : ''} aria-pressed={colSet === k} onClick={() => setColSet(k)}>{t(`tbl.view.${k}`)}</button>

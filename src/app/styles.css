@@ -1281,3 +1281,6 @@ table.grid.dr th { text-align: left; color: var(--ink3); font-weight: 600; font-
 /* тёмная тема: КСС в квадрате — на белом листе (цвета каталожного стиля) */
 :root[data-theme='dark'] .sq-chart { background: #fff; border-radius: 4px; --card: #fff; --ink: #000; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .sq-chart { background: #fff; border-radius: 4px; --card: #fff; --ink: #000; } }
+/* v0.42: ячейка, которую вписывает пользователь (поток лампы измерения) */
+.tgrid td.tin { background: rgba(240, 170, 0, 0.1); }
+.tview .tseg.tstage button.on { font-weight: 600; }

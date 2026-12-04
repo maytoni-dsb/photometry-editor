@@ -17,7 +17,8 @@ import {
   guessSocket,
   inferLinks,
   joinArticle,
-  lampAngles,
+  lampsWithoutMeasure,
+  refreshMeasures,
   lampOf,
   LIGHT_COLUMNS,
   measureFor,
@@ -59,6 +60,8 @@ export const IMPORT_COLUMNS = [
   'LampSocket',
   'LampBeamAngle',
   'LightOutputRatio',
+  // v0.42: поток лампы, с которой мерили (протокол лаборатории) — для КПД измерения
+  'MeasuredLampFlux',
   // v0.35: направление максимума силы света (0 — C0, 90 — C90), поворот кратно 90° до симметрирования
   'MaxDirection',
 ] as const;
@@ -188,14 +191,14 @@ export interface PlanCtx {
   photometryOf?: (key: string) => Photometry | undefined;
   heads: number[];
   measures: Map<string, Measure[]>;
-  /** Углы ламп по цоколю (каталог + строки ламп) — для подбора ближайшего измерения. */
-  angles: Map<string, number[]>;
+  /** Каталог ламп — для справки о лампах без измерения их угла. */
+  catalog?: CatalogLamp[] | null;
 }
 export const planCtx = (t: ImportTable, sources: SourceIndex, catalog?: CatalogLamp[] | null, photometryOf?: (key: string) => Photometry | undefined): PlanCtx => ({
   photometryOf,
   heads: groupHeads(t),
   measures: measureIndex(sources.keys()),
-  angles: lampAngles(t, catalog),
+  catalog,
 });
 
 /** Разбор и проверка строки: что получится и что не так. */
@@ -245,6 +248,10 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
   if (kind === 'measure') {
     if (!useSource(t.files?.[row] || article.toLowerCase())) err('noSource', 'LuminaireNumber');
     else msgs.push({ level: 'info', code: 'measureRow' });
+    const lab = g('MeasuredLampFlux');
+    if (lab !== '' && !(num(lab) > 0)) err('badNumber', 'MeasuredLampFlux', { v: lab });
+    else if (!(num(g('LightOutputRatio')) > 0)) err('noLampFlux', 'MeasuredLampFlux');
+    else if (num(g('LightOutputRatio')) > 1.05) warn('lorOver1', 'MeasuredLampFlux', { v: g('LightOutputRatio') });
     plan.status = msgs.some((m) => m.level === 'error') ? 'error' : msgs.some((m) => m.level === 'warning') ? 'warning' : 'base';
     return plan;
   }
@@ -253,24 +260,31 @@ export function planRow(t: ImportTable, row: number, sources: SourceIndex, ctx: 
   if (kind === 'lampHead') {
     if (list0?.length) msgs.push({ level: 'info', code: 'measures', params: { list: list0.map((m) => `${m.angle}°${m.acc.length ? ` + ${m.acc.join(' + ')}` : ''}`).join(', ') } });
     else warn('noMeasures');
+    // v0.42: лампы каталога без измерения своего угла не подставляются — справка, каких углов не хватает
+    if (ctx.catalog?.length && list0?.length) {
+      const sk = lampsWithoutMeasure(g('LampSocket'), a.base, ctx.catalog, ctx.measures);
+      if (sk.length) {
+        const list = sk.map((x) => `${x.angle ?? '?'}°${x.acc.length ? ` + ${x.acc.join(' + ')}` : ''} (${x.n})`).join(', ');
+        msgs.push({ level: 'info', code: 'lampsSkipped', params: { socket: g('LampSocket'), list } });
+      }
+    }
     plan.status = msgs.some((m) => m.level === 'error') ? 'error' : msgs.some((m) => m.level === 'warning') ? 'warning' : 'base';
     return plan;
   }
 
   if (kind === 'lamp') {
-    // лампа: исходник — измерение светильника того же набора комплектующих с тем же углом лампы (или ближайшим)
+    // лампа: исходник — измерение светильника того же набора комплектующих с тем же углом лампы (v0.42: только точный)
     const ang = num(g('LampBeamAngle'));
     measureErr = true;
     if (!list0?.length) err('noMeasures');
     else {
-      const pm = measureFor(t, row, ctx.measures, ctx.angles);
+      const pm = measureFor(t, row, ctx.measures);
       if (pm.m) {
         measureErr = false;
         useSource(pm.m.key);
-        if (!pm.exact) warn('nearestAngle', 'LampBeamAngle', { want: ang, got: pm.m.angle });
-      } else if (pm.reason === 'noAngle') err('noAngle', 'LampBeamAngle');
-      else if (pm.reason === 'noSet') err('noMeasureSet', 'LuminaireNumber', { acc: lampOf(t, row).acc.join(' + ') || '—' });
-      else err('noMeasureAngle', 'LampBeamAngle', { want: ang, near: pm.near ?? '' });
+      } else if (pm.reason === 'noSet') err('noMeasureSet', 'LuminaireNumber', { acc: lampOf(t, row).acc.join(' + ') || '—' });
+      else if (!Number.isFinite(ang)) err('noAngle', 'LampBeamAngle');
+      else err('noMeasureAngle', 'LampBeamAngle', { want: ang });
     }
     const lor = g('LightOutputRatio');
     if (lor !== '' && !(num(lor) > 0 && num(lor) <= 1.5)) err('badLor', 'LightOutputRatio', { v: lor });
@@ -372,19 +386,6 @@ export function planTable(
     const k = p.article.toLowerCase();
     if (seen.has(k)) bad(p, 'duplicate', 'LuminaireNumber', { row: seen.get(k)! + 1 });
     else seen.set(k, p.row);
-  }
-  const byAngle = new Map<string, RowPlan[]>();
-  for (const p of plans) {
-    if (p.kind !== 'lamp' || !p.sourceKey) continue;
-    const k = `${articleOf(t, p.row).base.toLowerCase()}|${p.sourceKey}`;
-    byAngle.set(k, [...(byAngle.get(k) ?? []), p]);
-  }
-  for (const ps of byAngle.values()) {
-    const lors = ps.map((p) => num(cell(t, p.row, 'LightOutputRatio')));
-    const ref = lors.find((x) => Number.isFinite(x));
-    if (ref == null || lors.every((x) => !Number.isFinite(x) || Math.abs(x - ref) < 5e-4)) continue;
-    const ang = cell(t, ps[0].row, 'LampBeamAngle');
-    for (const p of ps) bad(p, 'lorMismatch', 'LightOutputRatio', { angle: ang, list: [...new Set(lors.filter(Number.isFinite))].join(' / ') });
   }
   return plans;
 }
@@ -590,7 +591,16 @@ export function rowFromPhotometry(p: Photometry, article: string, columns: strin
 /** Измерения ламповых светильников по группам файлов (имена — с регистром файлов). */
 export const measuresOf = (groups: Map<string, SourceGroup>) => measureIndex([...groups.values()].map((g) => g.base));
 
-/** КПД файла (доля) по ключу группы — для строк ламп. */
+/** Поток светильника из файла (лм) по ключу группы — для КПД измерения (v0.42). */
+export const fluxOfGroups =
+  (groups: Map<string, SourceGroup>) =>
+  (key: string): number | null => {
+    const f = groupPhotometry(groups.get(key));
+    const v = f ? summarize(f.photometry).flux.total : null;
+    return v != null && v > 0 ? v : null;
+  };
+
+/** КПД файла (доля) по ключу группы — для строк измерений без потока лампы. */
 export const lorOfGroups =
   (groups: Map<string, SourceGroup>) =>
   (key: string): number | null => {
@@ -649,8 +659,8 @@ export function tableFromSources(groups: Map<string, SourceGroup>, catalog?: Cat
       heads[r] === r || rowKind(t, r, heads) === 'measure' ? {} : Object.fromEntries(COMMON_COLUMNS.filter((c) => cell(t, r, c) !== cell(t, heads[r], c)).map((c) => [c.toLowerCase(), cell(t, r, c)])),
     ),
   };
-  t = syncGroups(t);
-  if (catalog?.length) t = substituteLamps(t, catalog, measuresOf(groups), lorOfGroups(groups)).table;
+  t = refreshMeasures(syncGroups(t), lorOfGroups(groups), fluxOfGroups(groups));
+  if (catalog?.length) t = substituteLamps(t, catalog, measuresOf(groups)).table;
   return renumber(t);
 }
 
