@@ -506,7 +506,7 @@ export function TableBatch({ kind, active, openFiles, folder }: Props) {
         ],
         (ext) => {
           // ламповые, этап 1 — с формулами (поля светильника и КПД); светодиодные и этап 2 — значения
-          const sv = kind === 'lamps' && !stage2 ? lampTableForSave(table) : { cells: plainTableForSave(table, stage2 ? ['LightOutputRatio', 'FileArticle'] : []), formulas: new Map<string, string>(), grey: new Set<string>() };
+          const sv = kind === 'lamps' && !stage2 ? lampTableForSave(table) : { cells: plainTableForSave(table, stage2 ? ['LightOutputRatio', 'LampFlux', 'FileArticle'] : []), formulas: new Map<string, string>(), grey: new Set<string>() };
           if (ext === 'csv') return tableToCsv({ columns: sv.cells[0], rows: sv.cells.slice(1) });
           return writeXlsx(sv.cells, { sheetName: 'ImportData', formulas: sv.formulas, grey: sv.grey });
         },
@@ -568,7 +568,7 @@ export function TableBatch({ kind, active, openFiles, folder }: Props) {
       { id: 'base', kind: 'base', ci: artCol, name: 'luminairenumber', label: 'LuminaireNumber', title: hint('LuminaireNumber') },
     ];
     // этап 2: КПД — служебная колонка (для файла), не показывается
-    const idx = table.columns.map((c, i) => ({ c, i })).filter(({ c }) => !HIDDEN.has(lc(c)) && !(stage2 && (lc(c) === 'lightoutputratio' || lc(c) === 'filearticle')));
+    const idx = table.columns.map((c, i) => ({ c, i })).filter(({ c }) => !HIDDEN.has(lc(c)) && !(stage2 && ['lightoutputratio', 'lampflux', 'filearticle'].includes(lc(c))));
     const data: Col[] = idx.map(({ c, i }) => {
       const known = IMPORT_COLUMNS.find((x) => lc(x) === lc(c));
       return { id: `c:${lc(c)}`, kind: 'data', ci: i, name: lc(c), label: known ?? c, title: known ? hint(known) : c };

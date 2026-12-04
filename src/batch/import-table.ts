@@ -476,7 +476,12 @@ export function applyRow(p0: Photometry, t: ImportTable, row: number, set: numbe
     p = r.photometry;
     issues.push(...r.issues);
   }
-  const flux = plan.outputs[set]?.flux ?? num(pick('LuminousFlux'));
+  // v0.46: известен поток ламп (этап 2 ламповых) — поток светильника = поток ламп × КПД без округлений
+  // (иначе поток ламп в файле = округлённый поток / КПД, например 1600.02 вместо 1600)
+  const lampTotal = num(g('LampFlux'));
+  const lor0 = num(g('LightOutputRatio'));
+  const exact = plan.kind !== 'lamp' && lampTotal > 0 && lor0 > 0;
+  const flux = exact ? lampTotal * lor0 : (plan.outputs[set]?.flux ?? num(pick('LuminousFlux')));
   const r = applyOp(p, { op: 'normalize', mode: 'flux', value: flux });
   p = r.photometry;
   issues.push(...r.issues);
@@ -513,6 +518,8 @@ export function applyRow(p0: Photometry, t: ImportTable, row: number, set: numbe
     // лампа: относительная фотометрия, поток лампы = поток светильника / КПД
     lamp.count = 1;
     lamp.flux = lor > 0 ? flux / lor : flux;
+  } else if (exact) {
+    lamp.flux = lampTotal;
   } else if (lor > 0 && count > 0) {
     // v0.43: ламповый светильник (таблица второго этапа): поток всех ламп = поток светильника / КПД
     lamp.flux = flux / lor;

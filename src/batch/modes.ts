@@ -335,14 +335,14 @@ export interface Skipped {
 
 /**
  * Этап 2: для каждого измерения без ошибок — лампы каталога того же цоколя и того же угла (±0,5°). Таблица —
- * в колонках светодиодной ImportData и скрытых LightOutputRatio (КПД в файле) и FileArticle (артикул в файле —
- * без лампы); `files` — файл измерения.
+ * в колонках светодиодной ImportData и скрытых LightOutputRatio (КПД в файле), LampFlux (поток ламп — в файл без
+ * округлений) и FileArticle (артикул в файле — без лампы); `files` — файл измерения.
  * LuminaireNumber — «<артикул> + <лампа>», LampType — «LED / <лампа>», NumberOfLampSets — 1, NumberOfLamps — из
  * измерения, LuminousFlux = поток лампы × КПД × число ламп, CCT / CRI — из каталога, Power = мощность лампы × число ламп.
  */
 export function lampStage2(t1: ImportTable, plans1: RowPlan[], cat: CatalogLamp[]): { table: ImportTable; skipped: Skipped[] } {
   // скрытые колонки: КПД (для файла) и артикул в файле — без « + <лампа>» (имя файла — с лампой)
-  const t: ImportTable = { columns: [...LED_COLUMNS, 'LightOutputRatio', 'FileArticle'], rows: [], files: [] };
+  const t: ImportTable = { columns: [...LED_COLUMNS, 'LightOutputRatio', 'LampFlux', 'FileArticle'], rows: [], files: [] };
   const heads = lampHeads(t1);
   const skipped: Skipped[] = [];
   const g = (r: number, c: ImportColumn) => cell(t1, r, c);
@@ -366,7 +366,8 @@ export function lampStage2(t1: ImportTable, plans1: RowPlan[], cat: CatalogLamp[
       }
       for (const r of ms1) {
         const n = num(g(r, 'NumberOfLamps'));
-        const lor = num(g(r, 'LightOutputRatio'));
+        // КПД — 4 значащие цифры, как в строках 23 и 24 LDT; поток ламп — точно из каталога (v0.46)
+        const lor = Number(num(g(r, 'LightOutputRatio')).toPrecision(4));
         const row = t.columns.map(() => '');
         const put = (c: ImportColumn, v: string) => set(row, t, c, v);
         put('Company', g(h, 'Company') || 'MAYTONI GmbH');
@@ -380,7 +381,8 @@ export function lampStage2(t1: ImportTable, plans1: RowPlan[], cat: CatalogLamp[
         put('CCT', l.cct ? (/^\d+(\.\d+)?$/.test(l.cct.trim()) ? l.cct.trim() : '') : '');
         put('CRI', l.cri ?? '');
         put('Power', l.watts != null ? fmt(l.watts * n, 2) : '');
-        put('LightOutputRatio', fmt(lor, 4));
+        put('LightOutputRatio', String(lor));
+        put('LampFlux', fmt(l.flux * n, 3));
         put('FileArticle', g(h, 'LuminaireNumber'));
         t.rows.push(row);
         t.files!.push(t1.files?.[r] ?? '');
