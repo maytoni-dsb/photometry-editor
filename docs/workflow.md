@@ -14,3 +14,14 @@
   - `docs/decisions.md` — решения и соглашения;
   - `docs/status.md` — состояние проекта;
   - `docs/workflow.md` — этот файл.
+
+## Пакет `@maytoni/polar-chart` (с v0.48, 11.12.2026)
+
+- Полярная КСС в квадрате вынесена в отдельный **публичный** репозиторий https://github.com/maytoni-dsb/polar-chart
+  (публичный — иначе GitHub Actions редактора не скачает пакет). Редактор подключает его по тегу версии:
+  `"@maytoni/polar-chart": "github:maytoni-dsb/polar-chart#v1.0.0"`.
+- Версии пакета Claude передаёт файлом `polar-chart.bundle` (ветка main и теги), локальная папка — `C:\Projects\polar-chart`.
+  - Первый раз (пустой репозиторий на GitHub уже создан): `cd C:\Projects; git clone "$env:USERPROFILE\Downloads\polar-chart.bundle" polar-chart; if ($?) { cd polar-chart; git remote set-url origin https://github.com/maytoni-dsb/polar-chart.git; git push -u origin main --tags }; if ($?) { Remove-Item "$env:USERPROFILE\Downloads\polar-chart.bundle" }`
+  - Дальше: `cd C:\Projects\polar-chart; git pull --no-edit "$env:USERPROFILE\Downloads\polar-chart.bundle" main; if ($?) { git fetch "$env:USERPROFILE\Downloads\polar-chart.bundle" "refs/tags/*:refs/tags/*" }; if ($?) { git push --follow-tags; git push --tags }; if ($?) { Remove-Item "$env:USERPROFILE\Downloads\polar-chart.bundle" }`
+- Порядок: сначала пакет (с тегом), потом bundle редактора — иначе сборка редактора на GitHub не найдёт версию пакета.
+- Изменить вид графика — только в пакете (новая версия, эталоны, CHANGELOG), затем сменить версию в редакторе.

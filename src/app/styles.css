@@ -1261,6 +1261,7 @@ table.grid.dr th { text-align: left; color: var(--ink3); font-weight: 600; font-
 @media (max-width: 1000px) { .ov-row3, .ov-row2 { grid-template-columns: 1fr; } }
 
 /* «Обзор»: КСС в квадрате; без вложенных рамок */
+.sq-polar { display: contents; }
 .sq-chart { width: 100%; max-width: 380px; height: auto; align-self: center; font-variant-numeric: tabular-nums; }
 .sq-frame { fill: none; stroke: var(--ink3); stroke-width: 1; }
 .sq-grid { fill: none; stroke: var(--rule); stroke-width: 1; }
